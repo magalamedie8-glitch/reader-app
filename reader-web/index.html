@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#F6F4EF">
+  <title>Reader</title>
+  <link rel="stylesheet" href="style.css">
+  <!-- OCR engine (runs in the browser). Pinned version. -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+</head>
+<body>
+  <!-- Icon set (Lucide-style strokes), used as <svg class="i"><use href="#i-name"/></svg> -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-audio-lines" viewBox="0 0 24 24"><path d="M2 10v3M6 6v11M10 3v18M14 8v7M18 5v13M22 10v3"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></symbol>
+    <symbol id="i-languages" viewBox="0 0 24 24"><path d="m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+    <symbol id="i-type" viewBox="0 0 24 24"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></symbol>
+    <symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
+    <symbol id="i-skip-back" viewBox="0 0 24 24"><path d="M19 20 9 12l10-8zM5 19V5"/></symbol>
+    <symbol id="i-skip-forward" viewBox="0 0 24 24"><path d="m5 4 10 8-10 8zM19 5v14"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 3l14 9-14 9z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></symbol>
+    <symbol id="i-volume-2" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+    <symbol id="i-house" viewBox="0 0 24 24"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8M3 10a2 2 0 0 1 .7-1.5l7-6a2 2 0 0 1 2.6 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
+  </svg>
+
+  <div id="busy" class="busy" hidden><div class="bar"><div id="busy-bar"></div></div><span id="busy-text">Reading text…</span></div>
+
+  <main id="app">
+
+    <!-- 1 HOME -->
+    <section id="home" class="screen">
+      <header class="top">
+        <div class="brand"><span class="logo"><svg class="i"><use href="#i-audio-lines"/></svg></span><b>Reader</b></div>
+        <span data-langchip></span>
+      </header>
+      <h1 class="hero">Read any page, out loud.</h1>
+      <p class="lede">Snap a page or upload an image and Reader reads it to you.</p>
+      <button id="btn-camera" class="big filled"><svg class="i"><use href="#i-camera"/></svg>Take a photo</button>
+      <button id="btn-gallery" class="big outline"><svg class="i"><use href="#i-upload"/></svg>Upload an image</button>
+      <button id="btn-paste" class="quiet">Or paste text</button>
+      <div id="bubble-home" class="panel gap" hidden></div>
+      <div id="recent-wrap" hidden>
+        <p class="label">Recent</p>
+        <div id="recent" class="panel"></div>
+      </div>
+    </section>
+
+    <!-- HISTORY -->
+    <section id="history" class="screen" hidden>
+      <h1 class="title">History</h1>
+      <div id="history-list"></div>
+      <button id="btn-clear" class="quiet">Clear history</button>
+    </section>
+
+    <!-- 5 SETTINGS -->
+    <section id="settings" class="screen" hidden>
+      <h1 class="title">Settings</h1>
+      <div id="settings-body"></div>
+    </section>
+
+    <!-- PASTE -->
+    <section id="paste" class="screen" hidden>
+      <div class="subtop">
+        <button class="circle ghost" data-back aria-label="Back"><svg class="i"><use href="#i-chevron-left"/></svg></button>
+        <h1>Paste text</h1>
+      </div>
+      <textarea id="paste-text" rows="10" placeholder="Paste or type text here"></textarea>
+      <button id="btn-paste-read" class="big filled">Read this text</button>
+    </section>
+
+    <!-- 3 READER -->
+    <section id="reader" class="screen full" hidden>
+      <div class="subtop">
+        <button class="circle ghost" data-back aria-label="Back"><svg class="i"><use href="#i-chevron-left"/></svg></button>
+        <h1>Scanned text</h1>
+        <button id="btn-copy" class="circle white" aria-label="Copy text"><svg class="i"><use href="#i-copy"/></svg></button>
+        <button id="btn-size" class="circle white" aria-label="Change text size"><svg class="i"><use href="#i-type"/></svg></button>
+      </div>
+      <div class="voicepill"><svg class="i"><use href="#i-languages"/></svg><span id="voice-pill">Voice: Phone voice</span></div>
+      <div class="rbody"><div class="panel scroll"><div id="reader-text" class="rtext"></div></div></div>
+      <div class="sheet">
+        <div class="progress"><div id="progress-bar"></div></div>
+        <div class="ctrls">
+          <button id="c-speed" class="pill"><svg class="i"><use href="#i-gauge"/></svg><span id="speed-val">1x</span></button>
+          <div class="mid">
+            <button id="c-prev" class="circle ghost s48" aria-label="Previous sentence"><svg class="i"><use href="#i-skip-back"/></svg></button>
+            <button id="c-play" class="circle main" aria-label="Play">
+              <svg id="ico-play" class="i fill"><use href="#i-play"/></svg>
+              <svg id="ico-pause" class="i fill" hidden><use href="#i-pause"/></svg>
+            </button>
+            <button id="c-next" class="circle ghost s48" aria-label="Next sentence"><svg class="i"><use href="#i-skip-forward"/></svg></button>
+          </div>
+          <button id="c-voice" class="circle white" aria-label="Choose voice"><svg class="i"><use href="#i-volume-2"/></svg></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2 CAPTURE -->
+    <section id="capture" class="screen cam" hidden>
+      <video id="cam" playsinline muted autoplay></video>
+      <div class="frame"></div>
+      <div class="camtop">
+        <div class="camrow">
+          <button class="circle dark" data-back aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
+          <button id="c-flash" class="circle dark" aria-label="Flash off" hidden><svg class="i"><use href="#i-zap"/></svg></button>
+        </div>
+        <p class="camhint">Fit the whole page inside the frame</p>
+      </div>
+      <div class="cambar">
+        <button id="c-gallery" class="circle dark s56" aria-label="Choose from gallery"><svg class="i"><use href="#i-image"/></svg></button>
+        <button id="c-shoot" class="shutter" aria-label="Take photo"></button>
+        <span data-langchip></span>
+      </div>
+    </section>
+
+  </main>
+
+  <nav id="tabs" class="tabs" aria-label="Main">
+    <button data-tab="home" class="tab on"><span class="pill-i"><svg class="i"><use href="#i-house"/></svg></span>Home</button>
+    <button data-tab="history" class="tab"><span class="pill-i"><svg class="i"><use href="#i-history"/></svg></span>History</button>
+    <button data-tab="settings" class="tab"><span class="pill-i"><svg class="i"><use href="#i-settings"/></svg></span>Settings</button>
+  </nav>
+
+  <!-- Voice picker -->
+  <div id="dialog" class="scrim" hidden>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+      <h2 id="dialog-title">Choose a voice</h2>
+      <div id="dialog-opts" role="radiogroup"></div>
+      <div class="dlg-actions"><button id="dialog-close" class="textbtn">Close</button></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <input id="file-camera" type="file" accept="image/*" capture="environment" hidden>
+  <input id="file-gallery" type="file" accept="image/*" hidden>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

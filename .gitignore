@@ -1,0 +1,11 @@
+# build output and local machine files
+build/
+.gradle/
+local.properties
+hs_err_pid*.log
+*.hprof
+.idea/
+node_modules/
+# never commit signing keys or passwords
+*.jks
+*.keystore

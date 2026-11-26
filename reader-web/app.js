@@ -1,0 +1,451 @@
+import { readImage } from "./ocr.js";
+import { Speaker, candidates, allVoices } from "./speaker.js";
+
+// ---------- data (port of Data.kt) ----------
+const LANGS = [
+  { tag: "lg", name: "Luganda" },
+  { tag: "xog", name: "Lusoga" },
+  { tag: "en", name: "English" },
+  { tag: "sw", name: "Swahili" },
+];
+const langName = (tag) => (LANGS.find((l) => l.tag === tag) || LANGS[2]).name;
+const SAMPLES = { lg: "Nsanyuse okukulaba.", sw: "Nimefurahi kukuona.", en: "Nice to meet you." };
+const RATES = [0.75, 1, 1.25, 1.5];
+const SIZES = [18, 21, 26];
+const sizeName = (s) => (s === 18 ? "Small" : s === 21 ? "Medium" : "Large");
+const nextOf = (list, cur) => list[(Math.max(list.indexOf(cur), 0) + 1) % list.length];
+
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage full or blocked */ } },
+};
+
+// Inside the Android app, window.ReaderNative exists (floating bubble + settings the bubble needs).
+const native = window.ReaderNative || null;
+const prefs = {
+  lang: store.get("lang", "lg"),
+  rate: store.get("rate", 1),
+  size: store.get("size", 21),
+  voices: store.get("voices", {}),   // per language: voiceURI; missing = automatic
+};
+function syncNative() { try { native?.syncPrefs(prefs.lang, Number(prefs.rate)); } catch { /* not in the app */ } }
+const savePrefs = () => { ["lang", "rate", "size", "voices"].forEach((k) => store.set(k, prefs[k])); syncNative(); };
+
+const scans = {
+  all: () => store.get("history", []),
+  add(text, lang) { store.set("history", [{ text, lang, time: Date.now() }, ...this.all()].slice(0, 50)); },
+  clear() { store.set("history", []); },
+};
+
+// ---------- helpers ----------
+const $ = (id) => document.getElementById(id);
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const icon = (n) => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+
+function timeAgo(ts) {
+  const s = (Date.now() - ts) / 1000;
+  if (s < 60) return "Just now";
+  const m = Math.floor(s / 60);
+  if (m < 60) return rtf.format(-m, "minute");
+  const h = Math.floor(m / 60);
+  if (h < 24) return rtf.format(-h, "hour");
+  const d = Math.floor(h / 24);
+  return d < 7 ? rtf.format(-d, "day") : new Date(ts).toLocaleDateString();
+}
+
+let toastTimer;
+function toast(msg) {
+  const t = $("toast");
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), 3200);
+}
+
+function setBusy(on, fraction = null, text = "Reading text…") {
+  const b = $("busy");
+  b.hidden = !on;
+  $("busy-text").textContent = text;
+  b.classList.toggle("wait", on && fraction == null);
+  $("busy-bar").style.width = fraction == null ? "100%" : Math.round(fraction * 100) + "%";
+}
+
+// Building blocks that mirror Panel / SettingRow in the Kotlin screens
+const panel = (...rows) => { const p = document.createElement("div"); p.className = "panel"; p.append(...rows); return p; };
+const label = (t) => { const p = document.createElement("p"); p.className = "label"; p.textContent = t; return p; };
+const chev = () => { const s = document.createElement("span"); s.innerHTML = icon("chevron-right"); return s; };
+const txt = (t) => { const s = document.createElement("span"); s.className = "ink"; s.textContent = t; return s; };
+function row({ icon: ic, title, sub, onClick, trailing }) {
+  const r = document.createElement(onClick ? "button" : "div");
+  r.className = "row-item";
+  r.innerHTML = `<span class="tile">${icon(ic)}</span><span class="txt"><b></b><small></small></span><span class="trail"></span>`;
+  r.querySelector("b").textContent = title;
+  r.querySelector("small").textContent = sub;
+  if (trailing) r.querySelector(".trail").append(trailing);
+  if (onClick) r.addEventListener("click", onClick);
+  return r;
+}
+const scanRow = (s) => row({
+  icon: "image",
+  title: s.text.replace(/\s+/g, " ").slice(0, 30),
+  sub: `${langName(s.lang)} · ${timeAgo(s.time)}`,
+  trailing: chev(),
+  onClick: () => openReader(s.text, s.lang),
+});
+
+// ---------- screens ----------
+const TAB_SCREENS = ["home", "history", "settings"];
+let screen = "home";
+let stream = null;
+let torchOn = false;
+
+function show(name) {
+  if (name !== "capture") closeCapture();
+  screen = name;
+  document.querySelectorAll(".screen").forEach((s) => (s.hidden = s.id !== name));
+  $("tabs").hidden = !TAB_SCREENS.includes(name);
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.dataset.tab === name));
+  if (name === "home") renderHome();
+  if (name === "history") renderHistory();
+  if (name === "settings") renderSettings();
+  window.scrollTo(0, 0);
+}
+
+// Phone back button / swipe: sub-screens sit on top of the browser history.
+function openSub(name) { window.history.pushState({ sub: name }, ""); show(name); }
+window.addEventListener("popstate", () => { speaker.stop(); setPlaying(false); show("home"); });
+document.querySelectorAll("[data-back]").forEach((b) =>
+  b.addEventListener("click", () => (window.history.state?.sub ? window.history.back() : show("home")))
+);
+document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
+
+// ---------- language chips ----------
+function renderLangChips() {
+  document.querySelectorAll("[data-langchip]").forEach((host) => {
+    if (!host.firstChild) {
+      host.innerHTML = `<label class="langchip">${icon("languages")}<span class="nm"></span>${icon("chevron-down")}<select aria-label="Language"></select></label>`;
+      const sel = host.querySelector("select");
+      sel.append(...LANGS.map((l) => new Option(l.name, l.tag)));
+      sel.addEventListener("change", () => pickLang(sel.value));
+    }
+    host.querySelector(".nm").textContent = langName(prefs.lang);
+    host.querySelector("select").value = prefs.lang;
+  });
+}
+function pickLang(tag) {
+  prefs.lang = tag; savePrefs();
+  renderLangChips();
+  if (screen === "settings") renderSettings();
+}
+
+// ---------- home / history ----------
+function renderHome() {
+  const list = scans.all().slice(0, 3);
+  $("recent-wrap").hidden = !list.length;
+  $("recent").replaceChildren(...list.map(scanRow));
+}
+function renderHistory() {
+  const list = scans.all();
+  const box = $("history-list");
+  if (!list.length) {
+    const p = document.createElement("p");
+    p.className = "empty"; p.textContent = "Pages you scan will appear here.";
+    box.replaceChildren(p);
+  } else box.replaceChildren(panel(...list.map(scanRow)));
+  $("btn-clear").hidden = !list.length;
+}
+$("btn-clear").addEventListener("click", () => {
+  if (confirm("Clear all history?")) { scans.clear(); renderHistory(); }
+});
+
+// ---------- voice picker ----------
+function voiceLabel(tag) {
+  const uri = prefs.voices[tag];
+  const v = uri && allVoices().find((x) => x.voiceURI === uri);
+  return v ? v.name : null;
+}
+function openVoiceDialog(tag, onChosen) {
+  const sel = prefs.voices[tag] || "";
+  const opts = [
+    { id: "", label: "Phone voice (automatic)" },
+    ...candidates(tag).list.map((v) => ({ id: v.voiceURI, label: `${v.name} (${v.lang})` })),
+  ];
+  $("dialog-opts").replaceChildren(...opts.map((o) => {
+    const b = document.createElement("button");
+    b.className = "opt";
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", String(o.id === sel));
+    b.innerHTML = '<span class="radio"></span><span></span>';
+    b.lastChild.textContent = o.label;
+    b.addEventListener("click", () => {
+      if (o.id) prefs.voices[tag] = o.id; else delete prefs.voices[tag];
+      savePrefs(); closeDialog(); onChosen?.();
+    });
+    return b;
+  }));
+  $("dialog").hidden = false;
+  $("dialog-opts").querySelector("button")?.focus();
+}
+function closeDialog() { $("dialog").hidden = true; }
+$("dialog-close").addEventListener("click", closeDialog);
+$("dialog").addEventListener("click", (e) => { if (e.target === $("dialog")) closeDialog(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDialog(); });
+
+// ---------- reader (port of ReaderScreen) ----------
+let readerText = "";
+let readerLang = "lg";
+let sentenceEls = [];
+let playing = false;
+let progress = 0;
+let readRate = 1;
+let readSize = 21;
+
+const speaker = new Speaker({
+  onVoice(tag, hasVoice) { setVoicePill(tag, hasVoice); },
+  onRange(i, total) { highlight(i); setProgress((i + 1) / total); },
+  onFinished() { setPlaying(false); setProgress(1); highlight(-1); },
+});
+
+function setVoicePill(usedTag, hasVoice) {
+  let t;
+  if (!hasVoice) t = "No voice found on this device";
+  else if (usedTag !== readerLang) t = `${langName(usedTag)} phone voice (closest)`;
+  else t = voiceLabel(readerLang) || "Phone voice";
+  $("voice-pill").textContent = "Voice: " + t;
+}
+function applyVoicePrefs(tag, rate) {
+  speaker.rate = rate;
+  speaker.voiceURI = prefs.voices[tag] || null;
+}
+function setPlaying(on) {
+  playing = on;
+  $("ico-play").hidden = on;
+  $("ico-pause").hidden = !on;
+  $("c-play").setAttribute("aria-label", on ? "Pause" : "Play");
+}
+function setProgress(p) { progress = p; $("progress-bar").style.width = Math.round(p * 100) + "%"; }
+function highlight(i) {
+  sentenceEls.forEach((el, k) => el.classList.toggle("on", k === i));
+  if (i >= 0) sentenceEls[i]?.scrollIntoView({ block: "center", behavior: reduceMotion ? "auto" : "smooth" });
+}
+function renderText(text) {
+  const box = $("reader-text");
+  box.replaceChildren();
+  sentenceEls = [];
+  let pos = 0;
+  speaker.spans.forEach((sp, i) => {
+    const gap = text.slice(pos, sp.start);
+    if (gap.includes("\n")) box.append(document.createElement("br"), document.createElement("br"));
+    else if (gap) box.append(document.createTextNode(gap));
+    const el = document.createElement("span");
+    el.className = "s";
+    el.textContent = text.slice(sp.start, sp.end);
+    el.addEventListener("click", () => { setPlaying(true); speaker.play(i); });
+    box.append(el);
+    sentenceEls.push(el);
+    pos = sp.end;
+  });
+}
+
+function openReader(text, tag) {
+  speaker.stop();
+  readerText = text; readerLang = tag;
+  readRate = prefs.rate; readSize = prefs.size;
+  speaker.load(text, tag);
+  applyVoicePrefs(tag, readRate);
+  $("reader-text").style.fontSize = readSize + "px";
+  $("speed-val").textContent = readRate + "x";
+  renderText(text);
+  setPlaying(false); setProgress(0);
+  const { voice, tag: used } = speaker.pickVoice();
+  setVoicePill(used, !!voice || allVoices().length === 0);
+  if (screen === "reader") show("reader"); else openSub("reader");
+}
+
+$("c-play").addEventListener("click", () => {
+  if (playing) { speaker.pause(); setPlaying(false); return; }
+  applyVoicePrefs(readerLang, readRate);
+  setPlaying(true);
+  speaker.play(progress >= 1 ? 0 : speaker.current);
+});
+$("c-prev").addEventListener("click", () => { setPlaying(true); speaker.skip(-1); });
+$("c-next").addEventListener("click", () => { setPlaying(true); speaker.skip(1); });
+$("c-speed").addEventListener("click", () => {
+  readRate = nextOf(RATES, readRate);
+  speaker.rate = readRate;
+  $("speed-val").textContent = readRate + "x";
+  if (playing) speaker.play();
+});
+$("btn-size").addEventListener("click", () => {
+  readSize = nextOf(SIZES, readSize);
+  $("reader-text").style.fontSize = readSize + "px";
+});
+$("c-voice").addEventListener("click", () => openVoiceDialog(readerLang, () => {
+  applyVoicePrefs(readerLang, readRate);
+  const { voice, tag } = speaker.pickVoice();
+  setVoicePill(tag, !!voice || allVoices().length === 0);
+  if (playing) speaker.play();
+}));
+$("btn-copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(readerText); toast("Text copied"); }
+  catch { toast("Could not copy. Select the text and copy it by hand."); }
+});
+
+// ---------- photo → text ----------
+async function processImage(file) {
+  if (!file) return;
+  if (screen === "capture") show("home");
+  setBusy(true, null, "Preparing photo…");
+  try {
+    const text = await readImage(file, prefs.lang, (f, status) => {
+      if (f != null) setBusy(true, f, "Reading text…");
+      else if (status) setBusy(true, null, status.charAt(0).toUpperCase() + status.slice(1) + "…");
+    });
+    setBusy(false);
+    if (!text) { toast("No text found. Try a clearer photo."); return; }
+    scans.add(text, prefs.lang);
+    openReader(text, prefs.lang);
+  } catch (e) {
+    console.error(e);
+    setBusy(false);
+    toast("Could not read the image. Check your connection and try again.");
+  }
+}
+for (const id of ["file-camera", "file-gallery"]) {
+  $(id).addEventListener("change", (e) => {
+    const f = e.target.files[0];
+    e.target.value = "";            // lets the same photo be chosen again
+    processImage(f);
+  });
+}
+$("btn-gallery").addEventListener("click", () => $("file-gallery").click());
+$("c-gallery").addEventListener("click", () => $("file-gallery").click());
+
+// ---------- live camera (port of CaptureScreen) ----------
+async function openCapture() {
+  if (!navigator.mediaDevices?.getUserMedia) { $("file-camera").click(); return; }   // no live camera: use the phone's camera app
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+  } catch {
+    toast("Camera permission is needed to take a photo.");
+    return;
+  }
+  const v = $("cam");
+  v.srcObject = stream;
+  v.play().catch(() => {});
+  const caps = stream.getVideoTracks()[0]?.getCapabilities?.() || {};
+  $("c-flash").hidden = !caps.torch;     // only phones with a torch show the flash button
+  setTorch(false);
+  openSub("capture");
+}
+function closeCapture() {
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  stream = null;
+  $("cam").srcObject = null;
+}
+function setTorch(on) {
+  torchOn = on;
+  $("c-flash").classList.toggle("on", on);
+  $("c-flash").setAttribute("aria-label", on ? "Flash on" : "Flash off");
+  stream?.getVideoTracks()[0]?.applyConstraints({ advanced: [{ torch: on }] }).catch(() => {});
+}
+$("btn-camera").addEventListener("click", openCapture);
+$("c-flash").addEventListener("click", () => setTorch(!torchOn));
+$("c-shoot").addEventListener("click", () => {
+  const v = $("cam");
+  if (!v.videoWidth) return;
+  const c = document.createElement("canvas");
+  c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext("2d").drawImage(v, 0, 0);
+  c.toBlob((b) => processImage(b), "image/jpeg", 0.92);
+});
+
+// ---------- paste text ----------
+$("btn-paste").addEventListener("click", () => { $("paste-text").value = ""; openSub("paste"); $("paste-text").focus(); });
+$("btn-paste-read").addEventListener("click", () => {
+  const t = $("paste-text").value.trim();
+  if (!t) { toast("Paste or type some text first."); return; }
+  scans.add(t, prefs.lang);
+  openReader(t, prefs.lang);
+});
+
+// ---------- settings (port of SettingsScreen) ----------
+const bubbleSwitches = [];
+let bubbleOn = false;
+function bubbleSwitch() {
+  const b = document.createElement("button");
+  b.className = "switch"; b.setAttribute("role", "switch"); b.setAttribute("aria-label", "Floating bubble");
+  b.setAttribute("aria-checked", String(bubbleOn));
+  b.addEventListener("click", () => native.setBubble(!bubbleOn));   // the app answers through onBubbleState
+  bubbleSwitches.push(b);
+  return b;
+}
+function setBubbleUI(on) {
+  bubbleOn = !!on;
+  for (let i = bubbleSwitches.length - 1; i >= 0; i--) {
+    if (!bubbleSwitches[i].isConnected) bubbleSwitches.splice(i, 1);     // forget switches from old renders
+    else bubbleSwitches[i].setAttribute("aria-checked", String(bubbleOn));
+  }
+}
+
+function sample() {
+  readerLang = prefs.lang;
+  speaker.load(SAMPLES[prefs.lang] || SAMPLES.lg, prefs.lang);
+  applyVoicePrefs(prefs.lang, prefs.rate);
+  speaker.play(0);
+}
+function openVoiceSettings() {
+  if (native?.openVoiceSettings) native.openVoiceSettings();
+  else toast("Install voices in your device's text-to-speech or language settings.");
+}
+
+function renderSettings() {
+  const body = $("settings-body");
+  const chip = document.createElement("span");
+  chip.setAttribute("data-langchip", "");
+  body.replaceChildren(
+    label("Reading"),
+    panel(
+      row({ icon: "languages", title: "Language", sub: "Used for reading aloud", trailing: chip }),
+      row({ icon: "gauge", title: "Speed", sub: "Tap to change", trailing: txt(prefs.rate + "x"),
+        onClick: () => { prefs.rate = nextOf(RATES, prefs.rate); savePrefs(); renderSettings(); } }),
+      row({ icon: "type", title: "Text size", sub: "Tap to change", trailing: txt(sizeName(prefs.size)),
+        onClick: () => { prefs.size = nextOf(SIZES, prefs.size); savePrefs(); renderSettings(); } }),
+    ),
+  );
+  if (native) {
+    body.append(label("Floating bubble"),
+      panel(row({ icon: "audio-lines", title: "Show bubble", sub: "Over other apps", trailing: bubbleSwitch() })));
+  }
+  body.append(
+    label("Voices"),
+    panel(row({ icon: "download", title: "Voices & language data", sub: "Install voices in system settings", onClick: openVoiceSettings, trailing: chev() })),
+    label("Reader voice"),
+    panel(
+      row({ icon: "audio-lines", title: `Voice for ${langName(prefs.lang)}`, sub: voiceLabel(prefs.lang) || "Phone voice",
+        onClick: () => openVoiceDialog(prefs.lang, renderSettings), trailing: chev() }),
+      row({ icon: "play", title: "Hear a sample", sub: `Short sentence in ${langName(prefs.lang)}`, onClick: sample }),
+    ),
+  );
+  renderLangChips();
+}
+
+// ---------- floating bubble on Home (only inside the Android app) ----------
+if (native) {
+  window.onBubbleState = setBubbleUI;          // called by the app when the bubble starts or stops
+  bubbleOn = !!native.isBubbleOn();
+  $("bubble-home").hidden = false;
+  $("bubble-home").append(row({ icon: "audio-lines", title: "Floating bubble", sub: "Read any screen with one tap", trailing: bubbleSwitch() }));
+  syncNative();
+}
+
+// Voices load asynchronously in most browsers.
+if (window.speechSynthesis) {
+  speechSynthesis.addEventListener("voiceschanged", () => { if (screen === "settings") renderSettings(); });
+} else {
+  toast("This browser cannot read text aloud.");
+}
+
+// ---------- start ----------
+renderLangChips();
+show("home");
