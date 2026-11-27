@@ -1,4 +1,5 @@
-import { readImage } from "./ocr.js";
+import { readLines } from "./ocr.js";
+import { normRect, pickWords, hitWord, textOf } from "./select.js";
 import { Speaker, candidates, allVoices } from "./speaker.js";
 
 // ---------- data (port of Data.kt) ----------
@@ -27,9 +28,10 @@ const prefs = {
   rate: store.get("rate", 1),
   size: store.get("size", 21),
   voices: store.get("voices", {}),   // per language: voiceURI; missing = automatic
+  pick: store.get("pick", true),     // after a scan, choose the area to read first
 };
-function syncNative() { try { native?.syncPrefs(prefs.lang, Number(prefs.rate)); } catch { /* not in the app */ } }
-const savePrefs = () => { ["lang", "rate", "size", "voices"].forEach((k) => store.set(k, prefs[k])); syncNative(); };
+function syncNative() { try { native?.syncPrefs(prefs.lang, Number(prefs.rate), !!prefs.pick); } catch { /* not in the app */ } }
+const savePrefs = () => { ["lang", "rate", "size", "voices", "pick"].forEach((k) => store.set(k, prefs[k])); syncNative(); };
 
 const scans = {
   all: () => store.get("history", []),
@@ -113,7 +115,10 @@ function show(name) {
 
 // Phone back button / swipe: sub-screens sit on top of the browser history.
 function openSub(name) { window.history.pushState({ sub: name }, ""); show(name); }
-window.addEventListener("popstate", () => { speaker.stop(); setPlaying(false); show("home"); });
+window.addEventListener("popstate", (e) => {
+  speaker.stop(); setPlaying(false);
+  show(e.state?.sub === "pick" && pick ? "pick" : "home");   // back from the reader returns to the picker
+});
 document.querySelectorAll("[data-back]").forEach((b) =>
   b.addEventListener("click", () => (window.history.state?.sub ? window.history.back() : show("home")))
 );
@@ -297,14 +302,14 @@ async function processImage(file) {
   if (screen === "capture") show("home");
   setBusy(true, null, "Preparing photo…");
   try {
-    const text = await readImage(file, prefs.lang, (f, status) => {
+    const res = await readLines(file, prefs.lang, (f, status) => {
       if (f != null) setBusy(true, f, "Reading text…");
       else if (status) setBusy(true, null, status.charAt(0).toUpperCase() + status.slice(1) + "…");
     });
     setBusy(false);
-    if (!text) { toast("No text found. Try a clearer photo."); return; }
-    scans.add(text, prefs.lang);
-    openReader(text, prefs.lang);
+    if (!res.text) { toast("No text found. Try a clearer photo."); return; }
+    if (prefs.pick && res.words.length) openPick(res);
+    else { scans.add(res.text, prefs.lang); openReader(res.text, prefs.lang); }
   } catch (e) {
     console.error(e);
     setBusy(false);
@@ -360,6 +365,135 @@ $("c-shoot").addEventListener("click", () => {
   c.toBlob((b) => processImage(b), "image/jpeg", 0.92);
 });
 
+// ---------- pick an area (the "snip" step) ----------
+let pick = null;          // { canvas, words, text, sel:Set, els:[], W, H }
+let selectMode = true;    // false = a finger drag scrolls the picture instead
+let addMode = false;      // true = the next drag adds to the selection
+let drag = null;
+
+function openPick(res) {
+  const old = $("p-canvas");
+  res.canvas.id = "p-canvas";
+  old.replaceWith(res.canvas);
+  const W = res.canvas.width, H = res.canvas.height;
+  const layer = $("p-words");
+  layer.replaceChildren(...res.words.map((w) => {
+    const d = document.createElement("div");
+    d.className = "w";
+    d.style.left = (w.bbox.x0 / W) * 100 + "%";
+    d.style.top = (w.bbox.y0 / H) * 100 + "%";
+    d.style.width = ((w.bbox.x1 - w.bbox.x0) / W) * 100 + "%";
+    d.style.height = ((w.bbox.y1 - w.bbox.y0) / H) * 100 + "%";
+    return d;
+  }));
+  pick = { ...res, sel: new Set(), els: [...layer.children], W, H };
+  setAddMode(false);
+  setSelectMode(true);
+  paintPick(pick.sel);
+  openSub("pick");
+}
+
+function paintPick(set) {
+  pick.els.forEach((el, i) => el.classList.toggle("on", set.has(i)));
+  const n = set.size;
+  $("p-info").textContent = n
+    ? `${n} word${n === 1 ? "" : "s"} selected`
+    : "Drag over the text you want read. Tap a word to add or remove it.";
+  $("p-read").disabled = !n;
+}
+
+function stagePoint(e) {
+  const r = $("p-stage").getBoundingClientRect();
+  return { x: ((e.clientX - r.left) * pick.W) / r.width, y: ((e.clientY - r.top) * pick.H) / r.height };
+}
+function showRect(r) {
+  const el = $("p-rect");
+  el.hidden = !r;
+  if (!r) return;
+  el.style.left = (r.x0 / pick.W) * 100 + "%";
+  el.style.top = (r.y0 / pick.H) * 100 + "%";
+  el.style.width = ((r.x1 - r.x0) / pick.W) * 100 + "%";
+  el.style.height = ((r.y1 - r.y0) / pick.H) * 100 + "%";
+}
+
+const stage = $("p-stage");
+stage.addEventListener("pointerdown", (e) => {
+  if (!pick || !selectMode || (e.pointerType === "mouse" && e.button !== 0)) return;
+  stage.setPointerCapture(e.pointerId);
+  drag = {
+    start: stagePoint(e), cx: e.clientX, cy: e.clientY, moved: false,
+    additive: addMode || e.shiftKey || e.ctrlKey, preview: new Set(),
+  };
+  e.preventDefault();
+});
+stage.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy) > 8) drag.moved = true;
+  if (!drag.moved) return;
+  const rect = normRect(drag.start, stagePoint(e));
+  drag.preview = pickWords(pick.words, rect);
+  showRect(rect);
+  paintPick(drag.additive ? new Set([...pick.sel, ...drag.preview]) : drag.preview);
+});
+stage.addEventListener("pointerup", (e) => {
+  if (!drag) return;
+  const d = drag;
+  drag = null;
+  showRect(null);
+  if (d.moved) {
+    pick.sel = d.additive ? new Set([...pick.sel, ...d.preview]) : d.preview;
+  } else {
+    // a tap: add or remove the word under the finger
+    const p = stagePoint(e);
+    const slop = (6 * pick.W) / stage.getBoundingClientRect().width;
+    const i = hitWord(pick.words, p.x, p.y, slop);
+    if (i >= 0) {
+      const s = new Set(pick.sel);
+      if (s.has(i)) s.delete(i); else s.add(i);
+      pick.sel = s;
+    }
+  }
+  if (d.additive) setAddMode(false);
+  paintPick(pick.sel);
+});
+stage.addEventListener("pointercancel", () => { drag = null; showRect(null); if (pick) paintPick(pick.sel); });
+
+function setSelectMode(on) {
+  selectMode = on;
+  stage.classList.toggle("scrollmode", !on);
+  $("p-m-select").setAttribute("aria-pressed", String(on));
+  $("p-m-scroll").setAttribute("aria-pressed", String(!on));
+}
+function setAddMode(on) {
+  addMode = on;
+  $("p-add").setAttribute("aria-pressed", String(on));
+  $("p-add").classList.toggle("on", on);
+}
+$("p-m-select").addEventListener("click", () => setSelectMode(true));
+$("p-m-scroll").addEventListener("click", () => setSelectMode(false));
+$("p-add").addEventListener("click", () => setAddMode(!addMode));
+$("p-clear").addEventListener("click", () => { pick.sel = new Set(); paintPick(pick.sel); });
+function readPicked(text) { scans.add(text, prefs.lang); openReader(text, prefs.lang); }
+$("p-read").addEventListener("click", () => { const t = textOf(pick.words, pick.sel); if (t) readPicked(t); });
+$("p-all").addEventListener("click", () => readPicked(pick.text));
+
+// ---------- capture the screen (desktop browsers: pick a window or screen, then select) ----------
+async function captureScreen() {
+  let s;
+  try { s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false }); }
+  catch { return; }                                     // the person cancelled the picker
+  const v = document.createElement("video");
+  v.srcObject = s; v.muted = true;
+  await v.play();
+  await new Promise((r) => setTimeout(r, 350));         // let a clean frame arrive
+  const c = document.createElement("canvas");
+  c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext("2d").drawImage(v, 0, 0);
+  s.getTracks().forEach((t) => t.stop());
+  c.toBlob((b) => processImage(b), "image/png");
+}
+$("btn-screen").addEventListener("click", captureScreen);
+
 // ---------- paste text ----------
 $("btn-paste").addEventListener("click", () => { $("paste-text").value = ""; openSub("paste"); $("paste-text").focus(); });
 $("btn-paste-read").addEventListener("click", () => {
@@ -370,6 +504,18 @@ $("btn-paste-read").addEventListener("click", () => {
 });
 
 // ---------- settings (port of SettingsScreen) ----------
+function toggle(on, onChange, name) {
+  const b = document.createElement("button");
+  b.className = "switch"; b.setAttribute("role", "switch"); b.setAttribute("aria-label", name);
+  b.setAttribute("aria-checked", String(on));
+  b.addEventListener("click", () => {
+    const v = b.getAttribute("aria-checked") !== "true";
+    b.setAttribute("aria-checked", String(v));
+    onChange(v);
+  });
+  return b;
+}
+
 const bubbleSwitches = [];
 let bubbleOn = false;
 function bubbleSwitch() {
@@ -411,6 +557,8 @@ function renderSettings() {
         onClick: () => { prefs.rate = nextOf(RATES, prefs.rate); savePrefs(); renderSettings(); } }),
       row({ icon: "type", title: "Text size", sub: "Tap to change", trailing: txt(sizeName(prefs.size)),
         onClick: () => { prefs.size = nextOf(SIZES, prefs.size); savePrefs(); renderSettings(); } }),
+      row({ icon: "plus", title: "Pick an area first", sub: "Choose which text to read after a scan",
+        trailing: toggle(prefs.pick, (v) => { prefs.pick = v; savePrefs(); }, "Pick an area first") }),
     ),
   );
   if (native) {
@@ -445,6 +593,9 @@ if (window.speechSynthesis) {
 } else {
   toast("This browser cannot read text aloud.");
 }
+
+// Desktop browsers can share a window or screen; phones cannot, so the button only shows where it works.
+if (navigator.mediaDevices?.getDisplayMedia && !native) $("btn-screen").hidden = false;
 
 // ---------- start ----------
 renderLangChips();

@@ -47,13 +47,28 @@ export function clean(s) {
     .trim();
 }
 
+// Every recognised word with its box (in canvas pixels) and the line it belongs to.
+function collectWords(data) {
+  const lines = data.lines && data.lines.length
+    ? data.lines
+    : (data.blocks || []).flatMap((b) => (b.paragraphs || []).flatMap((p) => p.lines || []));
+  const out = [];
+  lines.forEach((ln, li) => {
+    (ln.words || []).forEach((w) => {
+      const text = (w.text || "").trim();
+      if (text && w.bbox && (w.confidence == null || w.confidence >= 25)) out.push({ text, bbox: w.bbox, line: li });
+    });
+  });
+  return out;
+}
+
 /**
- * file: a File/Blob from the camera or gallery.
+ * file: a File/Blob from the camera, gallery or screen capture.
  * lang: "lg" | "xog" | "sw" | "en"
  * progress(fraction | null, statusText)
- * Returns the cleaned text (may be empty).
+ * Returns { canvas, words, text }: the picture that was read, each word with its box, and all the text.
  */
-export async function readImage(file, lang, progress = () => {}) {
+export async function readLines(file, lang, progress = () => {}) {
   onProgress = progress;
   const canvas = await toCanvas(file);
   let lastError;
@@ -61,11 +76,16 @@ export async function readImage(file, lang, progress = () => {}) {
     try {
       const worker = await getWorker(spec);
       const { data } = await worker.recognize(canvas);
-      return clean(data.text || "");
+      return { canvas, words: collectWords(data), text: clean(data.text || "") };
     } catch (e) {
       lastError = e;
       console.warn("OCR failed for", spec, e);
     }
   }
   throw lastError || new Error("OCR failed");
+}
+
+/** Just the text (kept for simple callers). */
+export async function readImage(file, lang, progress) {
+  return (await readLines(file, lang, progress)).text;
 }

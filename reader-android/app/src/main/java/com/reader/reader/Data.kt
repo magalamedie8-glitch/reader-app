@@ -11,4 +11,8 @@ class Prefs(ctx: Context) {
     var rate: Float
         get() = p.getFloat("rate", 1f)
         set(v) = p.edit().putFloat("rate", v).apply()
+    /** true = after the bubble is tapped, let the person drag over the text to read; false = read the whole screen. */
+    var pick: Boolean
+        get() = p.getBoolean("pick", true)
+        set(v) = p.edit().putBoolean("pick", v).apply()
 }

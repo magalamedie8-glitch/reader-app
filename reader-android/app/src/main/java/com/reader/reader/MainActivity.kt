@@ -129,8 +129,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         @JavascriptInterface fun setBubble(on: Boolean) { runOnUiThread { if (on) enableBubble() else disableBubble() } }
-        @JavascriptInterface fun syncPrefs(lang: String, rate: Double) {
-            val p = Prefs(this@MainActivity); p.lang = lang; p.rate = rate.toFloat()
+        @JavascriptInterface fun syncPrefs(lang: String, rate: Double, pick: Boolean) {
+            val p = Prefs(this@MainActivity); p.lang = lang; p.rate = rate.toFloat(); p.pick = pick
         }
     }
 

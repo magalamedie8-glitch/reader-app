@@ -34,6 +34,8 @@
     <symbol id="i-house" viewBox="0 0 24 24"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8M3 10a2 2 0 0 1 .7-1.5l7-6a2 2 0 0 1 2.6 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
     <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
   </svg>
 
   <div id="busy" class="busy" hidden><div class="bar"><div id="busy-bar"></div></div><span id="busy-text">Reading text…</span></div>
@@ -50,6 +52,7 @@
       <p class="lede">Snap a page or upload an image and Reader reads it to you.</p>
       <button id="btn-camera" class="big filled"><svg class="i"><use href="#i-camera"/></svg>Take a photo</button>
       <button id="btn-gallery" class="big outline"><svg class="i"><use href="#i-upload"/></svg>Upload an image</button>
+      <button id="btn-screen" class="big outline" hidden><svg class="i"><use href="#i-monitor"/></svg>Capture screen</button>
       <button id="btn-paste" class="quiet">Or paste text</button>
       <div id="bubble-home" class="panel gap" hidden></div>
       <div id="recent-wrap" hidden>
@@ -79,6 +82,34 @@
       </div>
       <textarea id="paste-text" rows="10" placeholder="Paste or type text here"></textarea>
       <button id="btn-paste-read" class="big filled">Read this text</button>
+    </section>
+
+    <!-- PICK AN AREA (the "snip" step) -->
+    <section id="pick" class="screen full" hidden>
+      <div class="subtop">
+        <button class="circle ghost" data-back aria-label="Back"><svg class="i"><use href="#i-chevron-left"/></svg></button>
+        <h1>Select text</h1>
+        <div class="seg" role="group" aria-label="What a finger drag does">
+          <button id="p-m-select" aria-pressed="true">Select</button>
+          <button id="p-m-scroll" aria-pressed="false">Scroll</button>
+        </div>
+      </div>
+      <div class="pickbody">
+        <div id="p-stage" class="stage">
+          <canvas id="p-canvas" width="1" height="1"></canvas>
+          <div id="p-words"></div>
+          <div id="p-rect" hidden></div>
+        </div>
+      </div>
+      <div class="sheet picksheet">
+        <p id="p-info" class="pinfo"></p>
+        <div class="prow">
+          <button id="p-add" class="pill" aria-pressed="false"><svg class="i"><use href="#i-plus"/></svg>Add area</button>
+          <button id="p-clear" class="pill">Clear</button>
+          <button id="p-all" class="pill">Read all</button>
+        </div>
+        <button id="p-read" class="big filled" disabled>Read selection</button>
+      </div>
     </section>
 
     <!-- 3 READER -->

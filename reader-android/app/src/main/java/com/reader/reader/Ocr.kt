@@ -1,8 +1,12 @@
 package com.reader.reader
 
+import android.graphics.Rect
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+
+/** One recognised word: its text, where it sits on the screenshot, and which line it belongs to. */
+data class OcrWord(val text: String, val box: Rect, val line: Int)
 
 /** On-device text detection. The Latin model covers Luganda, Lusoga, English and Swahili. */
 object Ocr {
@@ -14,6 +18,24 @@ object Ocr {
             .addOnFailureListener { fail(it) }
     }
 
+    /** Every word with its box, in reading order. */
+    fun words(image: InputImage, done: (List<OcrWord>) -> Unit, fail: (Exception) -> Unit) {
+        recognizer.process(image)
+            .addOnSuccessListener { t ->
+                val out = ArrayList<OcrWord>()
+                var line = 0
+                for (block in t.textBlocks) for (l in block.lines) {
+                    for (e in l.elements) {
+                        val box = e.boundingBox
+                        if (box != null && e.text.isNotBlank()) out.add(OcrWord(e.text, box, line))
+                    }
+                    line++
+                }
+                done(out)
+            }
+            .addOnFailureListener { fail(it) }
+    }
+
     // Join hard line-wraps inside paragraphs so speech flows naturally.
-    private fun clean(s: String) = s.replace(Regex("-\\n"), "").replace(Regex("(?<![.!?:])\\n"), " ").trim()
+    fun clean(s: String) = s.replace(Regex("-\\n"), "").replace(Regex("(?<![.!?:])\\n"), " ").trim()
 }

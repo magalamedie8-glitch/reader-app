@@ -34,6 +34,7 @@ class BubbleService : Service() {
     private var reader: ImageReader? = null
     private var vdisplay: VirtualDisplay? = null
     private var speaker: Speaker? = null
+    private var overlay: SelectOverlay? = null
     private var reading = false
     private var w = 0
     private var h = 0
@@ -105,21 +106,41 @@ class BubbleService : Service() {
 
     private fun grab() {
         val img = reader?.acquireLatestImage()
-        view?.visibility = View.VISIBLE
-        if (img == null) { toast("Nothing captured yet, tap again"); return }
+        if (img == null) { view?.visibility = View.VISIBLE; toast("Nothing captured yet, tap again"); return }
         val p = img.planes[0]
         val pad = (p.rowStride - p.pixelStride * img.width) / p.pixelStride
         val full = Bitmap.createBitmap(img.width + pad, img.height, Bitmap.Config.ARGB_8888)
         full.copyPixelsFromBuffer(p.buffer); img.close()
         val shot = Bitmap.createBitmap(full, 0, 0, w, h)
         toast("Reading…")
-        Ocr.read(InputImage.fromBitmap(shot, 0), { t ->
-            if (t.isBlank()) toast("No text found on this screen") else {
-                val prefs = Prefs(this)
-                speaker?.apply { rate = prefs.rate; read(t, prefs.lang) }
-                setReading(true)
-            }
-        }, { toast("Could not read the screen") })
+        Ocr.words(InputImage.fromBitmap(shot, 0), { words ->
+            if (words.isEmpty()) { view?.visibility = View.VISIBLE; toast("No text found on this screen") }
+            else if (Prefs(this).pick) showSelect(shot, words)
+            else { view?.visibility = View.VISIBLE; startReading(Select.textOf(words, words.indices.toSet())) }
+        }, { view?.visibility = View.VISIBLE; toast("Could not read the screen") })
+    }
+
+    /** Freeze the screen and let the person drag over the text they want read (like the Windows snip tool). */
+    private fun showSelect(shot: Bitmap, words: List<OcrWord>) {
+        val o = SelectOverlay(this, shot, words, { text -> closeSelect(); startReading(text) }, { closeSelect() })
+        val lp = WindowManager.LayoutParams(w, h, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START }
+        wm.addView(o, lp)
+        overlay = o
+    }
+
+    private fun closeSelect() {
+        overlay?.let { wm.removeView(it) }
+        overlay = null
+        view?.visibility = View.VISIBLE
+    }
+
+    private fun startReading(text: String) {
+        val prefs = Prefs(this)
+        speaker?.apply { rate = prefs.rate; read(text, prefs.lang) }
+        setReading(true)
     }
 
     private fun setReading(on: Boolean) {
@@ -131,6 +152,7 @@ class BubbleService : Service() {
 
     override fun onDestroy() {
         running = false
+        overlay?.let { wm.removeView(it) }; overlay = null
         view?.let { wm.removeView(it) }; view = null
         vdisplay?.release(); reader?.close(); projection?.stop(); speaker?.shutdown()
         super.onDestroy()
