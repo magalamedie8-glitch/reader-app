@@ -24,8 +24,9 @@ import kotlin.math.hypot
  */
 class SelectOverlay(
     ctx: Context,
-    private val shot: Bitmap,
+    private val shot: Bitmap?,            // frozen screenshot, or null to dim the live screen instead
     private val words: List<OcrWord>,
+    private val loose: Boolean,           // true when the words are big blocks of real text
     private val onRead: (String) -> Unit,
     private val onCancel: () -> Unit,
 ) : FrameLayout(ctx) {
@@ -97,7 +98,7 @@ class SelectOverlay(
         private var preview: Set<Int> = emptySet()
 
         override fun onDraw(c: Canvas) {
-            c.drawBitmap(shot, 0f, 0f, null)
+            shot?.let { c.drawBitmap(it, 0f, 0f, null) }
             val r = rect
             val show = if (r != null) (if (additive) selected + preview else preview) else selected
 
@@ -125,7 +126,7 @@ class SelectOverlay(
                     if (moved) {
                         val r = RectF(minOf(sx, e.x), minOf(sy, e.y), maxOf(sx, e.x), maxOf(sy, e.y))
                         rect = r
-                        preview = Select.pick(words, r)
+                        preview = Select.pick(words, r, loose = loose)
                         invalidate()
                     }
                 }

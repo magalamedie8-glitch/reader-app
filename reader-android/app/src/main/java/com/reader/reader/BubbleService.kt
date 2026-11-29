@@ -1,26 +1,36 @@
 package com.reader.reader
 
-import android.app.*
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.*
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
-import android.os.*
-import android.view.*
-import android.widget.ImageView
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.view.Gravity
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.core.app.ServiceCompat
 import androidx.core.content.IntentCompat
 import com.google.mlkit.vision.common.InputImage
-import kotlin.math.abs
+import org.json.JSONObject
 
-/** Floating bubble: tap to read the current screen aloud, tap again to stop, drag to move. */
+/**
+ * Screen-capture mode of the Reader button, for phones where Accessibility is not turned on (or older than Android 11).
+ * It reads a picture of the screen with on-device OCR. Tap = read everything, press and hold = pick an area.
+ * (With Accessibility on, ReaderAccessibilityService shows the button instead and reads the real text.)
+ */
 class BubbleService : Service() {
     companion object {
         const val ACTION_STOP = "com.reader.reader.STOP"
@@ -29,15 +39,25 @@ class BubbleService : Service() {
 
     private val ui = Handler(Looper.getMainLooper())
     private lateinit var wm: WindowManager
-    private var view: ImageView? = null
+    private var bubble: FloatingBubble? = null
+    private var overlay: SelectOverlay? = null
     private var projection: MediaProjection? = null
     private var reader: ImageReader? = null
     private var vdisplay: VirtualDisplay? = null
-    private var speaker: Speaker? = null
-    private var overlay: SelectOverlay? = null
-    private var reading = false
     private var w = 0
     private var h = 0
+
+    private val observer: (String) -> Unit = { json ->
+        ui.post {
+            try {
+                val o = JSONObject(json)
+                when (o.optString("t")) {
+                    "state" -> bubble?.setReading(o.optBoolean("playing"))
+                    "done" -> bubble?.setReading(false)
+                }
+            } catch (e: Exception) { /* ignore */ }
+        }
+    }
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -55,58 +75,36 @@ class BubbleService : Service() {
         reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
         vdisplay = projection!!.createVirtualDisplay("reader", w, h, m.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader!!.surface, null, null)
-        speaker = Speaker(this) { setReading(false) }
-        showBubble()
+        bubble = FloatingBubble(this, wm, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, { onTap() }, { grab(pick = true) })
+            .also { it.show(); it.setReading(PlayerService.instance?.playing == true) }
+        PlayerService.observers.add(observer)
         running = true
         return START_NOT_STICKY
     }
 
     private fun startAsForeground() {
         getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(NotificationChannel("reader", "Reader bubble", NotificationManager.IMPORTANCE_LOW))
+            .createNotificationChannel(NotificationChannel("reader", "Reader button", NotificationManager.IMPORTANCE_LOW))
         val stop = PendingIntent.getService(this, 0, Intent(this, BubbleService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
-        val n = Notification.Builder(this, "reader").setContentTitle("Reader bubble is on")
+        val n = Notification.Builder(this, "reader").setContentTitle("Reader button is on")
             .setSmallIcon(R.drawable.ic_audio_lines).addAction(0, "Turn off", stop).build()
         ServiceCompat.startForeground(this, 1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
     }
 
-    private fun showBubble() {
-        val size = (56 * resources.displayMetrics.density).toInt()
-        val v = ImageView(this).apply {
-            setImageResource(R.drawable.ic_audio_lines); setColorFilter(Color.WHITE)
-            setPadding(size / 4, size / 4, size / 4, size / 4)
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF0F766E.toInt()) }
-            elevation = 12f; contentDescription = "Read this screen"
-        }
-        val lp = WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = w - size - 16; y = h / 3 }
-        var dx = 0f; var dy = 0f; var sx = 0; var sy = 0; var moved = false
-        v.setOnTouchListener { _, e ->
-            when (e.action) {
-                MotionEvent.ACTION_DOWN -> { dx = e.rawX; dy = e.rawY; sx = lp.x; sy = lp.y; moved = false; true }
-                MotionEvent.ACTION_MOVE -> {
-                    val mx = (e.rawX - dx).toInt(); val my = (e.rawY - dy).toInt()
-                    if (abs(mx) > 12 || abs(my) > 12) moved = true
-                    if (moved) { lp.x = sx + mx; lp.y = sy + my; wm.updateViewLayout(v, lp) }
-                    true
-                }
-                MotionEvent.ACTION_UP -> { if (!moved) { v.performClick(); onTap() }; true }
-                else -> false
-            }
-        }
-        wm.addView(v, lp); view = v
-    }
-
     private fun onTap() {
-        if (reading) { speaker?.stop(); setReading(false); return }
-        view?.visibility = View.INVISIBLE   // keep the bubble out of the screenshot
-        ui.postDelayed({ grab() }, 200)
+        val player = PlayerService.instance
+        if (player?.playing == true) { player.pause(); return }      // tap again to stop
+        grab(pick = false)
     }
 
-    private fun grab() {
+    private fun grab(pick: Boolean) {
+        bubble?.hide()                                  // keep the button out of the screenshot
+        ui.postDelayed({ capture(pick) }, 200)
+    }
+
+    private fun capture(pick: Boolean) {
         val img = reader?.acquireLatestImage()
-        if (img == null) { view?.visibility = View.VISIBLE; toast("Nothing captured yet, tap again"); return }
+        if (img == null) { bubble?.unhide(); toast("Nothing captured yet, tap again"); return }
         val p = img.planes[0]
         val pad = (p.rowStride - p.pixelStride * img.width) / p.pixelStride
         val full = Bitmap.createBitmap(img.width + pad, img.height, Bitmap.Config.ARGB_8888)
@@ -114,15 +112,15 @@ class BubbleService : Service() {
         val shot = Bitmap.createBitmap(full, 0, 0, w, h)
         toast("Reading…")
         Ocr.words(InputImage.fromBitmap(shot, 0), { words ->
-            if (words.isEmpty()) { view?.visibility = View.VISIBLE; toast("No text found on this screen") }
-            else if (Prefs(this).pick) showSelect(shot, words)
-            else { view?.visibility = View.VISIBLE; startReading(Select.textOf(words, words.indices.toSet())) }
-        }, { view?.visibility = View.VISIBLE; toast("Could not read the screen") })
+            if (words.isEmpty()) { bubble?.unhide(); toast("No text found on this screen") }
+            else if (pick) showSelect(shot, words)
+            else { bubble?.unhide(); PlayerService.read(this, Select.textOf(words, words.indices.toSet()), "Reader") }
+        }, { bubble?.unhide(); toast("Could not read the screen") })
     }
 
-    /** Freeze the screen and let the person drag over the text they want read (like the Windows snip tool). */
     private fun showSelect(shot: Bitmap, words: List<OcrWord>) {
-        val o = SelectOverlay(this, shot, words, { text -> closeSelect(); startReading(text) }, { closeSelect() })
+        val o = SelectOverlay(this, shot, words, false,
+            { text -> closeSelect(); PlayerService.read(this, text, "Reader") }, { closeSelect() })
         val lp = WindowManager.LayoutParams(w, h, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                 or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
@@ -132,29 +130,19 @@ class BubbleService : Service() {
     }
 
     private fun closeSelect() {
-        overlay?.let { wm.removeView(it) }
+        overlay?.let { try { wm.removeView(it) } catch (e: Exception) { /* already gone */ } }
         overlay = null
-        view?.visibility = View.VISIBLE
-    }
-
-    private fun startReading(text: String) {
-        val prefs = Prefs(this)
-        speaker?.apply { rate = prefs.rate; read(text, prefs.lang) }
-        setReading(true)
-    }
-
-    private fun setReading(on: Boolean) {
-        reading = on
-        view?.setImageResource(if (on) R.drawable.ic_pause else R.drawable.ic_audio_lines)
+        bubble?.unhide()
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
 
     override fun onDestroy() {
         running = false
-        overlay?.let { wm.removeView(it) }; overlay = null
-        view?.let { wm.removeView(it) }; view = null
-        vdisplay?.release(); reader?.close(); projection?.stop(); speaker?.shutdown()
+        PlayerService.observers.remove(observer)
+        closeSelect()
+        bubble?.remove(); bubble = null
+        vdisplay?.release(); reader?.close(); projection?.stop()
         super.onDestroy()
     }
 }
