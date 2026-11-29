@@ -1,7 +1,6 @@
 import { readLines } from "./ocr.js";
 import { normRect, pickWords, hitWord, textOf } from "./select.js";
-import { classify, extractArticle } from "./article.js";
-import { Speaker, NativeSpeaker, candidates, allVoices } from "./speaker.js";
+import { Speaker, candidates, allVoices } from "./speaker.js";
 
 // ---------- data (port of Data.kt) ----------
 const LANGS = [
@@ -12,7 +11,7 @@ const LANGS = [
 ];
 const langName = (tag) => (LANGS.find((l) => l.tag === tag) || LANGS[2]).name;
 const SAMPLES = { lg: "Nsanyuse okukulaba.", sw: "Nimefurahi kukuona.", en: "Nice to meet you." };
-const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+const RATES = [0.75, 1, 1.25, 1.5];
 const SIZES = [18, 21, 26];
 const sizeName = (s) => (s === 18 ? "Small" : s === 21 ? "Medium" : "Large");
 const nextOf = (list, cur) => list[(Math.max(list.indexOf(cur), 0) + 1) % list.length];
@@ -30,13 +29,10 @@ const prefs = {
   size: store.get("size", 21),
   voices: store.get("voices", {}),   // per language: voiceURI; missing = automatic
   pick: store.get("pick", true),     // after a scan, choose the area to read first
-  keep: store.get("keep", false),    // false = Reader keeps nothing after you leave
 };
 function syncNative() { try { native?.syncPrefs(prefs.lang, Number(prefs.rate), !!prefs.pick); } catch { /* not in the app */ } }
-const savePrefs = () => { ["lang", "rate", "size", "voices", "pick", "keep"].forEach((k) => store.set(k, prefs[k])); syncNative(); };
+const savePrefs = () => { ["lang", "rate", "size", "voices", "pick"].forEach((k) => store.set(k, prefs[k])); syncNative(); };
 
-// Only saved when the person turned "Save what I read" on.
-function remember(text, lang) { if (prefs.keep) scans.add(text, lang); }
 const scans = {
   all: () => store.get("history", []),
   add(text, lang) { store.set("history", [{ text, lang, time: Date.now() }, ...this.all()].slice(0, 50)); },
@@ -158,8 +154,7 @@ function renderHistory() {
   const box = $("history-list");
   if (!list.length) {
     const p = document.createElement("p");
-    p.className = "empty";
-    p.textContent = prefs.keep ? "Things you read will appear here." : "History is off. Reader reads your text and keeps nothing. Turn on \u201cSave what I read\u201d in Settings to keep a list.";
+    p.className = "empty"; p.textContent = "Pages you scan will appear here.";
     box.replaceChildren(p);
   } else box.replaceChildren(panel(...list.map(scanRow)));
   $("btn-clear").hidden = !list.length;
@@ -210,16 +205,11 @@ let progress = 0;
 let readRate = 1;
 let readSize = 21;
 
-const speakerCallbacks = {
+const speaker = new Speaker({
   onVoice(tag, hasVoice) { setVoicePill(tag, hasVoice); },
-  onRange(i, total) { clearWord(); highlight(i); setProgress((i + 1) / total); },
-  onWord(k, start, len) { highlightWord(k, start, len); },
+  onRange(i, total) { highlight(i); setProgress((i + 1) / total); },
   onFinished() { setPlaying(false); setProgress(1); highlight(-1); },
-  onState(on) { setPlaying(on); },          // the Android player was paused or resumed from the notification
-  onSleep() { setPlaying(false); setSleep(0); toast("Sleep timer ended."); },
-};
-// Inside the Android app the app itself reads (it keeps going when you leave); in a browser, the browser's voices read.
-const speaker = native?.playerPlay ? new NativeSpeaker(speakerCallbacks, native) : new Speaker(speakerCallbacks);
+});
 
 function setVoicePill(usedTag, hasVoice) {
   let t;
@@ -237,30 +227,12 @@ function setPlaying(on) {
   $("ico-play").hidden = on;
   $("ico-pause").hidden = !on;
   $("c-play").setAttribute("aria-label", on ? "Pause" : "Play");
-  if (!on) clearWord();
-  keepAliveOn(on);
-  updateMediaSession();
 }
 function setProgress(p) { progress = p; $("progress-bar").style.width = Math.round(p * 100) + "%"; }
 function highlight(i) {
   sentenceEls.forEach((el, k) => el.classList.toggle("on", k === i));
   if (i >= 0) sentenceEls[i]?.scrollIntoView({ block: "center", behavior: reduceMotion ? "auto" : "smooth" });
 }
-
-// The word being spoken, marked inside its sentence (needs a browser with the Highlight API; otherwise only the sentence shows).
-const canWordHighlight = typeof CSS !== "undefined" && !!CSS.highlights && typeof Highlight !== "undefined";
-function clearWord() { if (canWordHighlight) CSS.highlights.delete("word"); }
-function highlightWord(k, start, len) {
-  if (!canWordHighlight) return;
-  const node = sentenceEls[k]?.firstChild;
-  if (!node || node.nodeType !== Node.TEXT_NODE) return;
-  const s = Math.min(start, node.length), e = Math.min(start + len, node.length);
-  if (e <= s) return;
-  const r = new Range();
-  r.setStart(node, s); r.setEnd(node, e);
-  CSS.highlights.set("word", new Highlight(r));
-}
-
 function renderText(text) {
   const box = $("reader-text");
   box.replaceChildren();
@@ -280,14 +252,11 @@ function renderText(text) {
   });
 }
 
-function openReader(text, tag, title = "Scanned text") {
+function openReader(text, tag) {
   speaker.stop();
-  $("reader-title").textContent = title;
   readerText = text; readerLang = tag;
   readRate = prefs.rate; readSize = prefs.size;
-  speaker.title = title;
   speaker.load(text, tag);
-  setSleep(0);
   applyVoicePrefs(tag, readRate);
   $("reader-text").style.fontSize = readSize + "px";
   $("speed-val").textContent = readRate + "x";
@@ -298,13 +267,12 @@ function openReader(text, tag, title = "Scanned text") {
   if (screen === "reader") show("reader"); else openSub("reader");
 }
 
-function startPlayback() {
+$("c-play").addEventListener("click", () => {
+  if (playing) { speaker.pause(); setPlaying(false); return; }
   applyVoicePrefs(readerLang, readRate);
   setPlaying(true);
   speaker.play(progress >= 1 ? 0 : speaker.current);
-}
-function pausePlayback() { speaker.pause(); setPlaying(false); }
-$("c-play").addEventListener("click", () => (playing ? pausePlayback() : startPlayback()));
+});
 $("c-prev").addEventListener("click", () => { setPlaying(true); speaker.skip(-1); });
 $("c-next").addEventListener("click", () => { setPlaying(true); speaker.skip(1); });
 $("c-speed").addEventListener("click", () => {
@@ -317,63 +285,16 @@ $("btn-size").addEventListener("click", () => {
   readSize = nextOf(SIZES, readSize);
   $("reader-text").style.fontSize = readSize + "px";
 });
-$("c-voice").addEventListener("click", () => {
-  if (native?.playerPlay) { openVoiceSettings(); return; }     // in the app, voices are chosen in the phone's own settings
-  openVoiceDialog(readerLang, () => {
-    applyVoicePrefs(readerLang, readRate);
-    const { voice, tag } = speaker.pickVoice();
-    setVoicePill(tag, !!voice || allVoices().length === 0);
-    if (playing) speaker.play();
-  });
-});
+$("c-voice").addEventListener("click", () => openVoiceDialog(readerLang, () => {
+  applyVoicePrefs(readerLang, readRate);
+  const { voice, tag } = speaker.pickVoice();
+  setVoicePill(tag, !!voice || allVoices().length === 0);
+  if (playing) speaker.play();
+}));
 $("btn-copy").addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(readerText); toast("Text copied"); }
   catch { toast("Could not copy. Select the text and copy it by hand."); }
 });
-
-// ---------- sleep timer, lock-screen controls, keeping the browser awake ----------
-const SLEEPS = [0, 15, 30, 60];
-let sleepMin = 0;
-function setSleep(min) {
-  sleepMin = min;
-  speaker.sleep(min);
-  $("sleep-val").textContent = min ? `Sleep in ${min} min` : "Sleep timer: Off";
-}
-$("c-sleep").addEventListener("click", () => setSleep(nextOf(SLEEPS, sleepMin)));
-
-// In a browser, a looping silent sound tells the phone that media is playing, so the lock screen shows
-// controls and the page is less likely to be paused. (The Android app does this properly with its own player.)
-let keepAlive = null;
-function silentWavUrl() {
-  const rate = 8000, n = rate;                    // one second of silence
-  const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
-  const w = (o, t) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
-  w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVEfmt "); v.setUint32(16, 16, true);
-  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true);
-  v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, n * 2, true);
-  return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
-}
-function keepAliveOn(on) {
-  if (native || (!keepAlive && !on)) return;
-  if (!keepAlive) { keepAlive = new Audio(silentWavUrl()); keepAlive.loop = true; }
-  if (on) keepAlive.play().catch(() => {}); else keepAlive.pause();
-}
-const mediaOk = !native && "mediaSession" in navigator && typeof MediaMetadata !== "undefined";
-function updateMediaSession() {
-  if (!mediaOk) return;
-  navigator.mediaSession.metadata = new MediaMetadata({
-    title: $("reader-title").textContent, artist: "Reader",
-    artwork: [{ src: "icons/icon-512.png", sizes: "512x512", type: "image/png" }],
-  });
-  navigator.mediaSession.playbackState = playing ? "playing" : "paused";
-}
-if (mediaOk) {
-  const on = (action, fn) => { try { navigator.mediaSession.setActionHandler(action, fn); } catch { /* not supported */ } };
-  on("play", startPlayback);
-  on("pause", pausePlayback);
-  on("previoustrack", () => { setPlaying(true); speaker.skip(-1); });
-  on("nexttrack", () => { setPlaying(true); speaker.skip(1); });
-}
 
 // ---------- photo → text ----------
 async function processImage(file) {
@@ -388,7 +309,7 @@ async function processImage(file) {
     setBusy(false);
     if (!res.text) { toast("No text found. Try a clearer photo."); return; }
     if (prefs.pick && res.words.length) openPick(res);
-    else { remember(res.text, prefs.lang); openReader(res.text, prefs.lang); }
+    else { scans.add(res.text, prefs.lang); openReader(res.text, prefs.lang); }
   } catch (e) {
     console.error(e);
     setBusy(false);
@@ -552,7 +473,7 @@ $("p-m-select").addEventListener("click", () => setSelectMode(true));
 $("p-m-scroll").addEventListener("click", () => setSelectMode(false));
 $("p-add").addEventListener("click", () => setAddMode(!addMode));
 $("p-clear").addEventListener("click", () => { pick.sel = new Set(); paintPick(pick.sel); });
-function readPicked(text) { remember(text, prefs.lang); openReader(text, prefs.lang); }
+function readPicked(text) { scans.add(text, prefs.lang); openReader(text, prefs.lang); }
 $("p-read").addEventListener("click", () => { const t = textOf(pick.words, pick.sel); if (t) readPicked(t); });
 $("p-all").addEventListener("click", () => readPicked(pick.text));
 
@@ -578,7 +499,8 @@ $("btn-paste").addEventListener("click", () => { $("paste-text").value = ""; ope
 $("btn-paste-read").addEventListener("click", () => {
   const t = $("paste-text").value.trim();
   if (!t) { toast("Paste or type some text first."); return; }
-  handleShared({ text: t });
+  scans.add(t, prefs.lang);
+  openReader(t, prefs.lang);
 });
 
 // ---------- settings (port of SettingsScreen) ----------
@@ -644,15 +566,12 @@ function renderSettings() {
       panel(row({ icon: "audio-lines", title: "Show bubble", sub: "Over other apps", trailing: bubbleSwitch() })));
   }
   body.append(
-    label("Privacy"),
-    panel(row({ icon: "history", title: "Save what I read", sub: prefs.keep ? "On: a list of what you read is kept on this phone" : "Off: Reader keeps nothing after you leave",
-      trailing: toggle(prefs.keep, (v) => { prefs.keep = v; savePrefs(); renderSettings(); }, "Save what I read") })),
     label("Voices"),
     panel(row({ icon: "download", title: "Voices & language data", sub: "Install voices in system settings", onClick: openVoiceSettings, trailing: chev() })),
     label("Reader voice"),
     panel(
       row({ icon: "audio-lines", title: `Voice for ${langName(prefs.lang)}`, sub: voiceLabel(prefs.lang) || "Phone voice",
-        onClick: () => (native?.playerPlay ? openVoiceSettings() : openVoiceDialog(prefs.lang, renderSettings)), trailing: chev() }),
+        onClick: () => openVoiceDialog(prefs.lang, renderSettings), trailing: chev() }),
       row({ icon: "play", title: "Hear a sample", sub: `Short sentence in ${langName(prefs.lang)}`, onClick: sample }),
     ),
   );
@@ -678,86 +597,6 @@ if (window.speechSynthesis) {
 // Desktop browsers can share a window or screen; phones cannot, so the button only shows where it works.
 if (navigator.mediaDevices?.getDisplayMedia && !native) $("btn-screen").hidden = false;
 
-// ---------- links, shared text and copied text ----------
-// A link becomes the article's clean text. Inside the Android app the page is fetched by the app
-// (no browser limits); in a browser only sites that allow it can be opened.
-let fetchCount = 0;
-const pendingPages = new Map();
-window.onPage = (id, ok, payload) => {            // called by the Android app with the page source
-  const p = pendingPages.get(id);
-  if (!p) return;
-  pendingPages.delete(id);
-  if (ok) p.resolve(payload); else p.reject(new Error(payload));
-};
-function fetchHtml(url) {
-  if (native?.fetchPage) {
-    return new Promise((resolve, reject) => {
-      const id = String(++fetchCount);
-      pendingPages.set(id, { resolve, reject });
-      native.fetchPage(id, url);
-      setTimeout(() => { if (pendingPages.delete(id)) reject(new Error("The page took too long.")); }, 25000);
-    });
-  }
-  return fetch(url, { mode: "cors", credentials: "omit" }).then((r) => {
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    return r.text();
-  });
-}
-async function readLink(url) {
-  setBusy(true, null, "Opening the page…");
-  try {
-    const art = extractArticle(await fetchHtml(url));
-    setBusy(false);
-    if (!art.text) { toast("No readable text found on that page."); return; }
-    remember(art.text, prefs.lang);
-    openReader(art.text, prefs.lang, art.title || "Web page");
-  } catch (e) {
-    console.warn(e);
-    setBusy(false);
-    toast(native
-      ? "Could not open that link. Check your connection."
-      : "This site does not let the web version open it. Use the Android app, or copy the text and paste it.");
-  }
-}
-// Anything arriving from outside (share sheet, paste box): a link or plain text.
-function handleShared(item) {
-  const c = classify(item);
-  if (c.kind === "link") readLink(c.url);
-  else if (c.text) { remember(c.text, prefs.lang); openReader(c.text, prefs.lang, "Shared text"); }
-}
-
-// Installed web app: the phone's Share sheet opens Reader as /?title=...&text=...&url=...
-function checkShareParams() {
-  const q = new URLSearchParams(location.search);
-  if (!q.has("text") && !q.has("url") && !q.has("title")) return;
-  const item = { title: q.get("title") || "", text: q.get("text") || "", url: q.get("url") || "" };
-  window.history.replaceState(null, "", location.pathname);
-  handleShared(item);
-}
-// Android app: something was shared to Reader, or "Read with Reader" was picked in a text selection menu.
-function checkNativeShare() {
-  if (!native?.takeShare) return;
-  let s = null;
-  try { s = JSON.parse(native.takeShare() || "null"); } catch { return; }
-  if (!s) return;
-  if (s.kind === "image") {
-    fetch("/shared/file").then((r) => r.blob()).then(processImage).catch(() => toast("Could not open the shared picture."));
-  } else handleShared(s);
-}
-window.onShared = checkNativeShare;
-
-$("btn-clip").addEventListener("click", async () => {
-  try { $("paste-text").value = await navigator.clipboard.readText(); }
-  catch { toast("Could not read the clipboard. Press and hold in the box, then choose Paste."); }
-});
-
-// Installed web app: keep Reader's own files for offline use (not needed inside the Android app).
-if ("serviceWorker" in navigator && !native && location.protocol.startsWith("http")) {
-  navigator.serviceWorker.register("sw.js").catch(() => {});
-}
-
 // ---------- start ----------
 renderLangChips();
 show("home");
-checkShareParams();
-checkNativeShare();

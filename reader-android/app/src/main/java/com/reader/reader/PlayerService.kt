@@ -19,7 +19,9 @@ import android.os.IBinder
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.content.Context
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import org.json.JSONObject
 import java.util.Locale
 
@@ -45,8 +47,31 @@ class PlayerService : Service() {
         @Volatile var rate: Float = 1f
         /** Sleep minutes the page asked for, applied when the service starts. */
         @Volatile var pendingSleep: Int = 0
-        /** Receives events for the page as JSON text; set by MainActivity while it exists. */
-        @Volatile var listener: ((String) -> Unit)? = null
+        /** Which page-side player loaded [items] (empty when the floating button did), so a page never replays someone else's text. */
+        @Volatile var token: String = ""
+        /** Everything that wants to hear about progress (the page, the floating button), as JSON text. */
+        val observers = java.util.concurrent.CopyOnWriteArraySet<(String) -> Unit>()
+
+        /** Read this text now, in the background (used by the floating button). */
+        fun read(ctx: Context, text: String, title: String) {
+            val sentences = Sentences.split(text)
+            if (sentences.isEmpty()) return
+            val prefs = Prefs(ctx)
+            items = sentences
+            lang = prefs.lang
+            rate = prefs.rate
+            PlayerService.title = title
+            token = ""
+            pendingSleep = 0
+            val running = instance
+            if (running != null) {
+                Handler(Looper.getMainLooper()).post { running.play(0) }
+                return
+            }
+            val i = Intent(ctx, PlayerService::class.java).setAction(ACTION_PLAY).putExtra("from", 0)
+            try { ContextCompat.startForegroundService(ctx, i) }
+            catch (e: Exception) { try { ctx.startService(i) } catch (e2: Exception) { /* not allowed right now */ } }
+        }
 
         fun state(): String = JSONObject().put("t", "state")
             .put("playing", instance?.playing == true).put("k", instance?.current ?: 0).toString()
@@ -291,8 +316,8 @@ class PlayerService : Service() {
             .build()
     }
 
-    private fun emit(o: JSONObject) { listener?.invoke(o.toString()) }
-    private fun emitState() { listener?.invoke(state()) }
+    private fun emit(o: JSONObject) { val s = o.toString(); observers.forEach { it(s) } }
+    private fun emitState() { val s = state(); observers.forEach { it(s) } }
 
     override fun onDestroy() {
         instance = null

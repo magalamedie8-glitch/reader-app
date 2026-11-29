@@ -6,13 +6,8 @@
   <meta name="theme-color" content="#F6F4EF">
   <title>Reader</title>
   <link rel="stylesheet" href="style.css">
-  <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="icons/icon-192.png">
-  <link rel="apple-touch-icon" href="icons/icon-192.png">
   <!-- OCR engine (runs in the browser). Pinned version. -->
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
-  <!-- Cleans web pages down to the article text. Pinned version. -->
-  <script src="https://cdn.jsdelivr.net/npm/@mozilla/readability@0.5.0/Readability.js"></script>
 </head>
 <body>
   <!-- Icon set (Lucide-style strokes), used as <svg class="i"><use href="#i-name"/></svg> -->
@@ -41,7 +36,6 @@
     <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
     <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
-    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></symbol>
   </svg>
 
   <div id="busy" class="busy" hidden><div class="bar"><div id="busy-bar"></div></div><span id="busy-text">Reading text…</span></div>
@@ -55,11 +49,11 @@
         <span data-langchip></span>
       </header>
       <h1 class="hero">Read any page, out loud.</h1>
-      <p class="lede">Snap a page, share a link, or upload an image and Reader reads it to you.</p>
+      <p class="lede">Snap a page or upload an image and Reader reads it to you.</p>
       <button id="btn-camera" class="big filled"><svg class="i"><use href="#i-camera"/></svg>Take a photo</button>
       <button id="btn-gallery" class="big outline"><svg class="i"><use href="#i-upload"/></svg>Upload an image</button>
       <button id="btn-screen" class="big outline" hidden><svg class="i"><use href="#i-monitor"/></svg>Capture screen</button>
-      <button id="btn-paste" class="quiet">Or paste text or a link</button>
+      <button id="btn-paste" class="quiet">Or paste text</button>
       <div id="bubble-home" class="panel gap" hidden></div>
       <div id="recent-wrap" hidden>
         <p class="label">Recent</p>
@@ -86,9 +80,8 @@
         <button class="circle ghost" data-back aria-label="Back"><svg class="i"><use href="#i-chevron-left"/></svg></button>
         <h1>Paste text</h1>
       </div>
-      <textarea id="paste-text" rows="10" placeholder="Paste text or a link here"></textarea>
-      <div class="prow"><button id="btn-clip" class="pill">Paste copied text</button></div>
-      <button id="btn-paste-read" class="big filled">Read</button>
+      <textarea id="paste-text" rows="10" placeholder="Paste or type text here"></textarea>
+      <button id="btn-paste-read" class="big filled">Read this text</button>
     </section>
 
     <!-- PICK AN AREA (the "snip" step) -->
@@ -123,7 +116,7 @@
     <section id="reader" class="screen full" hidden>
       <div class="subtop">
         <button class="circle ghost" data-back aria-label="Back"><svg class="i"><use href="#i-chevron-left"/></svg></button>
-        <h1 id="reader-title">Scanned text</h1>
+        <h1>Scanned text</h1>
         <button id="btn-copy" class="circle white" aria-label="Copy text"><svg class="i"><use href="#i-copy"/></svg></button>
         <button id="btn-size" class="circle white" aria-label="Change text size"><svg class="i"><use href="#i-type"/></svg></button>
       </div>
@@ -142,9 +135,6 @@
             <button id="c-next" class="circle ghost s48" aria-label="Next sentence"><svg class="i"><use href="#i-skip-forward"/></svg></button>
           </div>
           <button id="c-voice" class="circle white" aria-label="Choose voice"><svg class="i"><use href="#i-volume-2"/></svg></button>
-        </div>
-        <div class="subrow">
-          <button id="c-sleep" class="pill"><svg class="i"><use href="#i-moon"/></svg><span id="sleep-val">Sleep timer: Off</span></button>
         </div>
       </div>
     </section>

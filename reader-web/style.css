@@ -164,11 +164,3 @@ button.row-item:active { background: var(--paper); }
 .pill.on { background: var(--mint); border-color: var(--teal); }
 .picksheet .big { margin-bottom: 0; }
 .big:disabled { opacity: .45; cursor: default; }
-
-/* long page titles stay on one line */
-.subtop h1 { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.note { color: var(--muted); font-size: 14px; margin: 8px 2px 0; }
-
-/* word being spoken (where the browser supports the Highlight API) */
-::highlight(word) { background-color: var(--teal); color: #fff; }
-.subrow { display: flex; justify-content: center; margin-top: 12px; }

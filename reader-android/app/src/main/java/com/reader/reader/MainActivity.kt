@@ -24,18 +24,11 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import androidx.core.content.IntentCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-import java.nio.charset.Charset
-import org.json.JSONArray
-import org.json.JSONObject
 
 /**
  * The whole app UI is the web app from the reader-web folder, shown in a WebView.
@@ -45,11 +38,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingWebPermission: PermissionRequest? = null
-
-    // Something shared to Reader, waiting for the page to pick it up (JSON), and a shared picture's address.
-    @Volatile private var pendingShare: String? = null
-    @Volatile private var sharedUri: Uri? = null
-    @Volatile private var sharedMime: String? = null
 
     // Screen-capture permission result -> start the bubble.
     private val projection = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -62,10 +50,6 @@ class MainActivity : ComponentActivity() {
 
     // Notification permission (Android 13+) is only for showing the "Turn off" notification; continue either way.
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { askProjection() }
-
-    // Asked once before the first background reading, so the player's notification can show (Android 13+).
-    private var askedPlayerNotification = false
-    private val playerNotification = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     // Camera permission for the in-app capture screen (the web page's live camera).
     private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -97,9 +81,7 @@ class MainActivity : ComponentActivity() {
         // Serves the files from assets/ at https://appassets.androidplatform.net/assets/...
         // (a real https origin, so ES modules and Tesseract's workers behave as in a browser).
         val loader = WebViewAssetLoader.Builder()
-            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
-            .addPathHandler("/shared/", SharedFile())
-            .build()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this)).build()
         web.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; allowFileAccess = false }
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
@@ -130,133 +112,16 @@ class MainActivity : ComponentActivity() {
         web.addJavascriptInterface(Bridge(), "ReaderNative")
         web.loadUrl("https://appassets.androidplatform.net/assets/index.html")
 
-        // Events from the background player go to the page while it is on screen.
-        PlayerService.listener = { json ->
-            runOnUiThread { if (::web.isInitialized) web.evaluateJavascript("window.onNative&&window.onNative($json)", null) }
-        }
-
-        if (b == null) handleIntent(intent)   // a fresh start (not a screen rotation)
-
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() { if (web.canGoBack()) web.goBack() else finish() }
         })
     }
 
-    // The page reads a shared picture from https://appassets.androidplatform.net/shared/file
-    private inner class SharedFile : WebViewAssetLoader.PathHandler {
-        override fun handle(path: String): WebResourceResponse? {
-            val uri = sharedUri ?: return null
-            return try { WebResourceResponse(sharedMime ?: "image/*", null, contentResolver.openInputStream(uri)) }
-            catch (e: Exception) { null }
-        }
-    }
-
-    /** Text or a link shared to Reader, a shared picture, or "Read with Reader" from a text selection. */
-    private fun handleIntent(i: Intent?) {
-        i ?: return
-        when (i.action) {
-            Intent.ACTION_SEND -> {
-                val type = i.type ?: ""
-                if (type.startsWith("image/")) {
-                    val uri = IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java)
-                    if (uri != null) {
-                        sharedUri = uri; sharedMime = type
-                        pendingShare = JSONObject().put("kind", "image").toString()
-                    }
-                } else {
-                    val text = i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-                    if (!text.isNullOrBlank())
-                        pendingShare = JSONObject().put("kind", "text").put("text", text)
-                            .put("title", i.getStringExtra(Intent.EXTRA_SUBJECT) ?: "").toString()
-                }
-            }
-            Intent.ACTION_PROCESS_TEXT -> {
-                val text = i.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
-                if (!text.isNullOrBlank()) pendingShare = JSONObject().put("kind", "text").put("text", text).toString()
-            }
-        }
-        if (pendingShare != null && ::web.isInitialized) web.post { web.evaluateJavascript("window.onShared&&window.onShared()", null) }
-    }
-
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handleIntent(intent) }
-
-    override fun onResume() {
-        super.onResume()
-        if (::web.isInitialized) {
-            pushBubble(BubbleService.running)
-            // Reading went on while the app was away: let the page catch up.
-            web.post { web.evaluateJavascript("window.onNative&&window.onNative(${PlayerService.state()})", null) }
-        }
-    }
-
-    override fun onDestroy() {
-        PlayerService.listener = null
-        super.onDestroy()
-    }
+    override fun onResume() { super.onResume(); if (::web.isInitialized) pushBubble(BubbleService.running) }
 
     // ---- what the web page can call: window.ReaderNative.* ----
     inner class Bridge {
         @JavascriptInterface fun isBubbleOn(): Boolean = BubbleService.running
-
-        // ---- background player (the page's play button, when it runs inside the app) ----
-        @JavascriptInterface fun playerLoad(itemsJson: String, lang: String, title: String) {
-            val a = JSONArray(itemsJson)
-            PlayerService.items = List(a.length()) { a.getString(it) }
-            PlayerService.lang = lang
-            PlayerService.title = title
-        }
-        @JavascriptInterface fun playerPlay(from: Int, rate: Double, sleepMinutes: Int) {
-            PlayerService.rate = rate.toFloat()
-            runOnUiThread {
-                if (Build.VERSION.SDK_INT >= 33 && !askedPlayerNotification &&
-                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                    askedPlayerNotification = true
-                    playerNotification.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
-                PlayerService.pendingSleep = sleepMinutes
-                val running = PlayerService.instance
-                if (running != null) { running.play(from); running.sleep(sleepMinutes) }
-                else ContextCompat.startForegroundService(this@MainActivity,
-                    Intent(this@MainActivity, PlayerService::class.java).setAction(PlayerService.ACTION_PLAY).putExtra("from", from))
-            }
-        }
-        @JavascriptInterface fun playerPause() { runOnUiThread { PlayerService.instance?.pause() } }
-        @JavascriptInterface fun playerStop() { runOnUiThread { PlayerService.instance?.stopAll() } }
-        @JavascriptInterface fun playerSleep(minutes: Int) { runOnUiThread { PlayerService.instance?.sleep(minutes) } }
-
-        /** What was shared to Reader (JSON), or "" if nothing. Taking it clears it, so nothing is kept. */
-        @JavascriptInterface fun takeShare(): String { val s = pendingShare ?: ""; pendingShare = null; return s }
-
-        /** Downloads a web page here in the app, which has none of the browser's cross-site limits. */
-        @JavascriptInterface fun fetchPage(id: String, url: String) {
-            Thread {
-                var ok = false
-                var out = ""
-                try {
-                    val u = URL(url)
-                    require(u.protocol == "https") { "Only https links can be opened." }
-                    val c = (u.openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 12000; readTimeout = 15000; instanceFollowRedirects = true
-                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36")
-                        setRequestProperty("Accept", "text/html,application/xhtml+xml")
-                        setRequestProperty("Accept-Language", "en,lg;q=0.8,sw;q=0.6")
-                    }
-                    if (c.responseCode !in 200..299) error("HTTP ${c.responseCode}")
-                    val type = c.contentType ?: ""
-                    if (type.isNotEmpty() && !type.contains("html", true) && !type.contains("text", true)) error("That link is not a web page.")
-                    val buf = ByteArrayOutputStream()
-                    val tmp = ByteArray(8192)
-                    var total = 0
-                    c.inputStream.use { s -> while (total < 2_500_000) { val n = s.read(tmp); if (n < 0) break; buf.write(tmp, 0, n); total += n } }
-                    val name = Regex("charset=([\\w-]+)", RegexOption.IGNORE_CASE).find(type)?.groupValues?.get(1) ?: "UTF-8"
-                    val cs = try { Charset.forName(name) } catch (e: Exception) { Charsets.UTF_8 }
-                    out = String(buf.toByteArray(), cs)
-                    ok = true
-                } catch (e: Exception) { out = e.message ?: "failed" }
-                val js = "window.onPage&&window.onPage(${JSONObject.quote(id)},$ok,${JSONObject.quote(out)})"
-                runOnUiThread { web.evaluateJavascript(js, null) }
-            }.start()
-        }
         @JavascriptInterface fun openVoiceSettings() {
             runOnUiThread {
                 try { startActivity(Intent("com.android.settings.TTS_SETTINGS")) }

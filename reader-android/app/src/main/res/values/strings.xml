@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_description">Shows the Reader button over other apps. When you tap it, Reader reads aloud the text on the screen you are looking at, so you do not have to copy it. Reader looks at the screen only when you tap the button, never stores or sends what it reads, and skips password fields.</string>
+</resources>

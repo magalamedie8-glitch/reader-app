@@ -1,24 +1,19 @@
 # Reader (web)
 
-Photograph a page, share a link or text, or paste something, and hear it read aloud.
+Photograph a page (or paste text) and hear it read aloud, with the current sentence highlighted.
 Plain HTML, CSS and JS. No build step.
 
 ## Run it
-    cd reader-web
-    npx serve
-Open the address it prints in Edge (http://localhost:3000).
-
-## Ways in
-- Take a photo / Upload an image / Capture screen (desktop) -> pick the area to read -> Read
-- Paste text or a link (a link becomes the clean article text)
-- Share from another app (Android, after installing the web app: browser menu > Install app)
-- Android app: Share, or "Read with Reader" in the text selection menu
+```powershell
+cd reader-web
+npx serve
+```
+Open the address it prints in Edge. (Opening index.html by double-click will not work: ES modules need a server.)
+On your phone, use the same Wi-Fi and open http://<laptop-ip>:3000. The camera needs HTTPS, so for phone camera tests deploy to GitHub Pages.
 
 ## Files
-- index.html, style.css      screens and look
-- app.js                     screens, settings, sharing
-- ocr.js                     Tesseract.js text recognition with word boxes
-- select.js                  picking words with a dragged rectangle
-- article.js                 link -> clean article text (Mozilla Readability)
-- speaker.js                 sentence-by-sentence reading; in the Android app it hands over to the background player
-- manifest.webmanifest, sw.js, icons/   installable web app + share target
+- index.html  screens and layout
+- style.css   Teal/Paper theme from Theme.kt
+- app.js      screens, settings, history (Data.kt + MainActivity.kt)
+- ocr.js      Tesseract.js text recognition (Ocr.kt)
+- speaker.js  sentence-by-sentence reading (Speaker.kt)

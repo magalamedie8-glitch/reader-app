@@ -138,7 +138,6 @@ class BubbleService : Service() {
     }
 
     private fun startReading(text: String) {
-        PlayerService.instance?.pause()      // one voice at a time
         val prefs = Prefs(this)
         speaker?.apply { rate = prefs.rate; read(text, prefs.lang) }
         setReading(true)
