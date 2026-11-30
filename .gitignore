@@ -9,3 +9,5 @@ node_modules/
 # never commit signing keys or passwords
 *.jks
 *.keystore
+# ...except the fixed test key (testing only, not a secret)
+!reader-android/app/reader-debug.keystore

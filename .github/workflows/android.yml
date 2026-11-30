@@ -10,6 +10,8 @@ on:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write        # lets the build publish the APK as a release (a plain download link)
     steps:
       - uses: actions/checkout@v4
 
@@ -30,7 +32,7 @@ jobs:
         run: |
           set -o pipefail
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee ../build.log
+          ./gradlew assembleDebug -PbuildNumber=${{ github.run_number }} --no-daemon --stacktrace 2>&1 | tee ../build.log
 
       # If the build breaks, the errors are copied to the top of the run page (the "Summary" box),
       # so you can copy them from one place.
@@ -54,3 +56,15 @@ jobs:
         with:
           name: reader-debug-apk
           path: reader-android/app/build/outputs/apk/debug/app-debug.apk
+
+      # A plain download link for phones: .../releases/latest/download/app-debug.apk
+      - name: Publish the APK as a release
+        if: success() && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Reader build ${{ github.run_number }}
+          make_latest: true
+          body: |
+            Download **app-debug.apk** below and install it. If your phone says it conflicts with an installed copy, uninstall Reader first.
+          files: reader-android/app/build/outputs/apk/debug/app-debug.apk

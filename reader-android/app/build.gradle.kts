@@ -3,6 +3,9 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Each GitHub build gets a higher number (shown in the app), so you can see which version is installed.
+val buildNumber = (project.findProperty("buildNumber") as String?)?.toIntOrNull() ?: 1
+
 android {
     namespace = "com.reader.reader"
     compileSdk = 35
@@ -11,12 +14,20 @@ android {
         applicationId = "com.reader.reader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = buildNumber
+        versionName = "1.0.$buildNumber"
     }
 
     // Release signing: reads the READER_* values from C:\Users\<you>\.gradle\gradle.properties
     signingConfigs {
+        // One fixed key for test builds, so each new build installs over the previous one (testing only; the
+        // Play Store release uses the READER_* key below).
+        getByName("debug") {
+            storeFile = file("reader-debug.keystore")
+            storePassword = "readerdebug"
+            keyAlias = "readerdebug"
+            keyPassword = "readerdebug"
+        }
         if (project.hasProperty("READER_STORE_FILE")) {
             create("release") {
                 storeFile = file(project.property("READER_STORE_FILE") as String)

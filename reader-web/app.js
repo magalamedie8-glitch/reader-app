@@ -818,6 +818,7 @@ if ("serviceWorker" in navigator && !native && location.protocol.startsWith("htt
 }
 
 // ---------- start ----------
+$("app-version").textContent = native?.appVersion ? "Reader app, version " + native.appVersion() : "Reader on the web";
 renderLangChips();
 show("home");
 if (native && !accessibilityOn()) show("setup");     // first time: ask for the permission straight away

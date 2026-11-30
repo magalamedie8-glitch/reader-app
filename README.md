@@ -7,7 +7,8 @@
 ## Get the APK without installing anything heavy
 1. Push this folder to GitHub (branch main).
 2. Open the repo > Actions > "Build Android APK". It starts by itself on every push (about 5-10 minutes).
-3. Open the finished run, download "reader-debug-apk", unzip it, send app-debug.apk to your phone and install it.
+3. Easiest: on the phone open https://github.com/magalamedie8-glitch/reader-app/releases/latest/download/app-debug.apk and install it.
+   (Or open the finished run, download "reader-debug-apk" under Artifacts, unzip it and install app-debug.apk.)
 
 ## The Reader button (Android app)
 - First time the app opens it shows a plain setup screen (with a "Read these steps to me" button). Switching Reader on in

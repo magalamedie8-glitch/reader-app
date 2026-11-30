@@ -215,6 +215,8 @@ class MainActivity : ComponentActivity() {
         /** The other way, for phones where Accessibility cannot be used: read a picture of the screen. */
         @JavascriptInterface fun startCaptureMode() { runOnUiThread { startCaptureBubble() } }
         @JavascriptInterface fun nativeRate(): Double = Prefs(this@MainActivity).rate.toDouble()
+        @JavascriptInterface fun appVersion(): String =
+            try { packageManager.getPackageInfo(packageName, 0).versionName ?: "?" } catch (e: Exception) { "?" }
 
         // ---- Saved texts: the only thing Reader keeps, and only when the person presses Save ----
         @JavascriptInterface fun savedAll(): String = SavedStore.all(this@MainActivity).toString()
