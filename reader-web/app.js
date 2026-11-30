@@ -13,8 +13,8 @@ const LANGS = [
 const langName = (tag) => (LANGS.find((l) => l.tag === tag) || LANGS[2]).name;
 const SAMPLES = { lg: "Nsanyuse okukulaba.", sw: "Nimefurahi kukuona.", en: "Nice to meet you." };
 const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
-const SIZES = [18, 21, 26];
-const sizeName = (s) => (s === 18 ? "Small" : s === 21 ? "Medium" : "Large");
+const SIZES = [18, 21, 26, 32, 40];
+const sizeName = (s) => ({ 18: "Small", 21: "Medium", 26: "Large", 32: "Very large", 40: "Huge" }[s] || "Large");
 const nextOf = (list, cur) => list[(Math.max(list.indexOf(cur), 0) + 1) % list.length];
 
 const store = {
@@ -30,17 +30,23 @@ const prefs = {
   size: store.get("size", 21),
   voices: store.get("voices", {}),   // per language: voiceURI; missing = automatic
   pick: store.get("pick", true),     // after a scan, choose the area to read first
-  keep: store.get("keep", false),    // false = Reader keeps nothing after you leave
 };
 function syncNative() { try { native?.syncPrefs(prefs.lang, Number(prefs.rate), !!prefs.pick); } catch { /* not in the app */ } }
-const savePrefs = () => { ["lang", "rate", "size", "voices", "pick", "keep"].forEach((k) => store.set(k, prefs[k])); syncNative(); };
+const savePrefs = () => { ["lang", "rate", "size", "voices", "pick"].forEach((k) => store.set(k, prefs[k])); syncNative(); };
 
-// Only saved when the person turned "Save what I read" on.
-function remember(text, lang) { if (prefs.keep) scans.add(text, lang); }
-const scans = {
-  all: () => store.get("history", []),
-  add(text, lang) { store.set("history", [{ text, lang, time: Date.now() }, ...this.all()].slice(0, 50)); },
-  clear() { store.set("history", []); },
+// The only thing Reader keeps: texts the person chose to Save. Inside the Android app they live in the app's own
+// store (so the Reader button's Save icon and this list are the same list); in a browser, in this browser.
+const scans = native?.savedAll ? {
+  all() { try { return JSON.parse(native.savedAll()); } catch { return []; } },
+  add(text, lang) { native.savedAdd(text, lang); },
+  clear() { native.savedClear(); },
+} : {
+  all: () => store.get("saved", []),
+  add(text, lang) {
+    const rest = this.all().filter((s) => s.text !== text);
+    store.set("saved", [{ text, lang, time: Date.now() }, ...rest].slice(0, 100));
+  },
+  clear() { store.set("saved", []); },
 };
 
 // ---------- helpers ----------
@@ -107,6 +113,7 @@ let torchOn = false;
 
 function show(name) {
   if (name !== "capture") closeCapture();
+  if (screen === "setup" && name !== "setup") speaker.stop();      // stop the spoken steps when leaving
   screen = name;
   document.querySelectorAll(".screen").forEach((s) => (s.hidden = s.id !== name));
   $("tabs").hidden = !TAB_SCREENS.includes(name);
@@ -149,6 +156,7 @@ function pickLang(tag) {
 
 // ---------- home / history ----------
 function renderHome() {
+  renderBubbleHome();
   const list = scans.all().slice(0, 3);
   $("recent-wrap").hidden = !list.length;
   $("recent").replaceChildren(...list.map(scanRow));
@@ -159,13 +167,13 @@ function renderHistory() {
   if (!list.length) {
     const p = document.createElement("p");
     p.className = "empty";
-    p.textContent = prefs.keep ? "Things you read will appear here." : "History is off. Reader reads your text and keeps nothing. Turn on \u201cSave what I read\u201d in Settings to keep a list.";
+    p.textContent = "Nothing saved yet. Reader keeps nothing unless you press the Save icon while it is reading.";
     box.replaceChildren(p);
   } else box.replaceChildren(panel(...list.map(scanRow)));
   $("btn-clear").hidden = !list.length;
 }
 $("btn-clear").addEventListener("click", () => {
-  if (confirm("Clear all history?")) { scans.clear(); renderHistory(); }
+  if (confirm("Delete all saved texts?")) { scans.clear(); renderHistory(); }
 });
 
 // ---------- voice picker ----------
@@ -388,7 +396,7 @@ async function processImage(file) {
     setBusy(false);
     if (!res.text) { toast("No text found. Try a clearer photo."); return; }
     if (prefs.pick && res.words.length) openPick(res);
-    else { remember(res.text, prefs.lang); openReader(res.text, prefs.lang); }
+    else openReader(res.text, prefs.lang);
   } catch (e) {
     console.error(e);
     setBusy(false);
@@ -552,7 +560,7 @@ $("p-m-select").addEventListener("click", () => setSelectMode(true));
 $("p-m-scroll").addEventListener("click", () => setSelectMode(false));
 $("p-add").addEventListener("click", () => setAddMode(!addMode));
 $("p-clear").addEventListener("click", () => { pick.sel = new Set(); paintPick(pick.sel); });
-function readPicked(text) { remember(text, prefs.lang); openReader(text, prefs.lang); }
+function readPicked(text) { openReader(text, prefs.lang); }
 $("p-read").addEventListener("click", () => { const t = textOf(pick.words, pick.sel); if (t) readPicked(t); });
 $("p-all").addEventListener("click", () => readPicked(pick.text));
 
@@ -611,6 +619,7 @@ function setBubbleUI(on) {
     else bubbleSwitches[i].setAttribute("aria-checked", String(bubbleOn));
   }
   if (screen === "settings") renderSettings();      // also refreshes "real text" after coming back from Android's settings
+  if (screen === "home") renderHome();
 }
 
 function sample() {
@@ -644,16 +653,13 @@ function renderSettings() {
     const textOn = !!native.accessibilityOn?.();
     body.append(label("Reader button"),
       panel(
-        row({ icon: "audio-lines", title: "Show the Reader button", sub: "Tap to read a page · hold to pick an area", trailing: bubbleSwitch() }),
-        row({ icon: "type", title: "Read the page's real text",
-          sub: textOn ? "On: reads text directly, no screen recording" : "Off: tap to allow in Android's Accessibility settings",
-          onClick: () => native.openAccessibility?.(), trailing: chev() }),
+        row({ icon: "audio-lines", title: "Show the Reader button", sub: "On every page. Press it for Read, Pick, Save and Speed.", trailing: bubbleSwitch() }),
+        row({ icon: "type", title: "Allow Reader to read pages",
+          sub: textOn ? "On: reads the text of any page directly" : "Off: press here to turn it on",
+          onClick: () => (textOn ? native.openAccessibility?.() : show("setup")), trailing: chev() }),
       ));
   }
   body.append(
-    label("Privacy"),
-    panel(row({ icon: "history", title: "Save what I read", sub: prefs.keep ? "On: a list of what you read is kept on this phone" : "Off: Reader keeps nothing after you leave",
-      trailing: toggle(prefs.keep, (v) => { prefs.keep = v; savePrefs(); renderSettings(); }, "Save what I read") })),
     label("Voices"),
     panel(row({ icon: "download", title: "Voices & language data", sub: "Install voices in system settings", onClick: openVoiceSettings, trailing: chev() })),
     label("Reader voice"),
@@ -666,12 +672,61 @@ function renderSettings() {
   renderLangChips();
 }
 
+// ---------- first-time setup and the Reader button (Android app) ----------
+const SETUP_SPEECH = "Let Reader read for you. Reader puts a round button on top of any page. Press it, and the page is read out loud. " +
+  "Android needs your permission first. Step one. Press the green button at the top. " +
+  "Step two. Find Reader in the list and press it. " +
+  "Step three. Switch it on, then press Allow or OK. " +
+  "Step four. Come back to this app. The round button will be there.";
+
+function accessibilityOn() { try { return !!native?.accessibilityOn?.(); } catch { return false; } }
+
+// Called when the app comes back to the front (for example from Android's settings).
+function checkSetup() {
+  if (!native) return;
+  try {                                           // speed may have been changed from the Reader button
+    const r = Number(native.nativeRate?.());
+    if (r > 0 && r !== prefs.rate) { prefs.rate = r; store.set("rate", r); }
+  } catch { /* older app */ }
+  if (accessibilityOn() && screen === "setup") {
+    show("home");
+    toast("Done. The round Reader button is now on every page.");
+  }
+}
+
+function renderBubbleHome() {
+  if (!native) return;
+  const box = $("bubble-home");
+  box.hidden = false;
+  box.replaceChildren(accessibilityOn()
+    ? row({ icon: "audio-lines", title: "Reader button", sub: "On every page. Press it to read.", trailing: bubbleSwitch() })
+    : row({ icon: "audio-lines", title: "Turn on the Reader button", sub: "Needed to read other pages", onClick: () => show("setup"), trailing: chev() }));
+}
+
+$("setup-go").addEventListener("click", () => native?.openAccessibility?.());
+$("setup-info").addEventListener("click", () => native?.openAppInfo?.());
+$("setup-capture").addEventListener("click", () => native?.startCaptureMode?.());
+$("setup-skip").addEventListener("click", () => show("home"));
+$("setup-listen").addEventListener("click", () => {
+  if (playing) { pausePlayback(); return; }
+  speaker.title = "Reader: how to start";
+  speaker.load(SETUP_SPEECH, "en");
+  readerLang = "en";
+  applyVoicePrefs("en", 1);
+  setPlaying(true);
+  speaker.play(0);
+});
+
+$("btn-save").addEventListener("click", () => {
+  if (!readerText) return;
+  scans.add(readerText, readerLang);
+  toast("Saved. Find it under Saved.");
+});
+
 // ---------- floating bubble on Home (only inside the Android app) ----------
 if (native) {
-  window.onBubbleState = setBubbleUI;          // called by the app when the bubble starts or stops
+  window.onBubbleState = (on) => { setBubbleUI(on); checkSetup(); };     // the app calls this when it comes to the front
   bubbleOn = !!native.isBubbleOn();
-  $("bubble-home").hidden = false;
-  $("bubble-home").append(row({ icon: "audio-lines", title: "Reader button", sub: "Tap to read a page · hold to pick an area", trailing: bubbleSwitch() }));
   syncNative();
 }
 
@@ -716,7 +771,6 @@ async function readLink(url) {
     const art = extractArticle(await fetchHtml(url));
     setBusy(false);
     if (!art.text) { toast("No readable text found on that page."); return; }
-    remember(art.text, prefs.lang);
     openReader(art.text, prefs.lang, art.title || "Web page");
   } catch (e) {
     console.warn(e);
@@ -730,7 +784,7 @@ async function readLink(url) {
 function handleShared(item) {
   const c = classify(item);
   if (c.kind === "link") readLink(c.url);
-  else if (c.text) { remember(c.text, prefs.lang); openReader(c.text, prefs.lang, "Shared text"); }
+  else if (c.text) openReader(c.text, prefs.lang, "Shared text");
 }
 
 // Installed web app: the phone's Share sheet opens Reader as /?title=...&text=...&url=...
@@ -766,5 +820,6 @@ if ("serviceWorker" in navigator && !native && location.protocol.startsWith("htt
 // ---------- start ----------
 renderLangChips();
 show("home");
+if (native && !accessibilityOn()) show("setup");     // first time: ask for the permission straight away
 checkShareParams();
 checkNativeShare();

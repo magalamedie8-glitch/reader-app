@@ -11,6 +11,10 @@ class Prefs(ctx: Context) {
     var rate: Float
         get() = p.getFloat("rate", 1f)
         set(v) = p.edit().putFloat("rate", v).apply()
+    /** The Reader button is shown over other apps (on by default; "Hide" in its menu turns it off). */
+    var bubbleOn: Boolean
+        get() = p.getBoolean("bubbleOn", true)
+        set(v) = p.edit().putBoolean("bubbleOn", v).apply()
     /** true = after the bubble is tapped, let the person drag over the text to read; false = read the whole screen. */
     var pick: Boolean
         get() = p.getBoolean("pick", true)

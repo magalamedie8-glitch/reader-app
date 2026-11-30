@@ -10,12 +10,16 @@
 3. Open the finished run, download "reader-debug-apk", unzip it, send app-debug.apk to your phone and install it.
 
 ## The Reader button (Android app)
-- Turn it on in Reader (Home or Settings). Best mode: allow Reader in Android's Accessibility settings.
-  Reader then reads the real text of the page you are on (no screen recording, no overlay permission).
-  Pictures of text fall back to a screenshot + on-device OCR (Android 11+).
-- Tap the button = read the page. Tap again = pause. Press and hold = drag over the part you want.
-- Screen-capture mode (no Accessibility) is still available for older phones.
-- Privacy: Reader looks at the screen only when the button is tapped, never listens to events, skips password
-  fields, and never stores or sends what it reads.
+- First time the app opens it shows a plain setup screen (with a "Read these steps to me" button). Switching Reader on in
+  Android's Accessibility settings is the only permission needed. After that the round button is on every page, also after
+  a restart. No overlay permission and no screen-recording prompt.
+- Press the round button to open its menu: **Read** (or Pause), **Pick** (drag over the part to read), **Save**, **Speed**, **Hide**.
+  Every icon has a word under it.
+- Nothing is stored unless Save is pressed. Saved texts are listed in the app under Saved (cloud backup is off).
+- Reads the page's real text; pictures of text fall back to a screenshot + on-device OCR (Android 11+).
+- Android 13+ greys out Accessibility for apps installed from a file until "Allow restricted settings" is chosen in the app's
+  info page (the setup screen explains this). Apps from Google Play do not have this step.
+- Screen-capture mode (no Accessibility) is still available from the setup screen.
+- Privacy: Reader looks at the screen only when the button is used, never listens to events, skips password fields, and
+  never sends what it reads anywhere.
 - Google Play reviews accessibility apps strictly (a declaration and a clear explanation are required).
-  A sideloaded APK has no such review.

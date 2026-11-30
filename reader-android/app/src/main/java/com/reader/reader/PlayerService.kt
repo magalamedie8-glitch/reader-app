@@ -73,6 +73,9 @@ class PlayerService : Service() {
             catch (e: Exception) { try { ctx.startService(i) } catch (e2: Exception) { /* not allowed right now */ } }
         }
 
+        /** The text now loaded in the player (what was last read), for the Save button. Held in memory only. */
+        fun currentText(): String = items.joinToString(" ") { it.trim() }
+
         fun state(): String = JSONObject().put("t", "state")
             .put("playing", instance?.playing == true).put("k", instance?.current ?: 0).toString()
     }

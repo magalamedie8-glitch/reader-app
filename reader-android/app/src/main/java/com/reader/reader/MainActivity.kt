@@ -186,6 +186,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (::web.isInitialized) {
+            if (Prefs(this).bubbleOn) ReaderAccessibilityService.instance?.showBubble()   // always there once allowed
             pushBubble(bubbleIsOn())
             // Reading went on while the app was away: let the page catch up.
             web.post { web.evaluateJavascript("window.onNative&&window.onNative(${PlayerService.state()})", null) }
@@ -202,10 +203,23 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun isBubbleOn(): Boolean = bubbleIsOn()
 
         /** Is Reader allowed to read the real text of pages (Accessibility settings)? */
-        @JavascriptInterface fun accessibilityOn(): Boolean = ReaderAccessibilityService.instance != null
+        @JavascriptInterface fun accessibilityOn(): Boolean = isAccessibilityEnabled()
         @JavascriptInterface fun openAccessibility() {
+            Prefs(this@MainActivity).bubbleOn = true            // the button appears as soon as Reader is switched on there
             runOnUiThread { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
+        /** Android 13+ greys out Accessibility for apps installed from a file until "Allow restricted settings" is chosen here. */
+        @JavascriptInterface fun openAppInfo() {
+            runOnUiThread { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
+        }
+        /** The other way, for phones where Accessibility cannot be used: read a picture of the screen. */
+        @JavascriptInterface fun startCaptureMode() { runOnUiThread { startCaptureBubble() } }
+        @JavascriptInterface fun nativeRate(): Double = Prefs(this@MainActivity).rate.toDouble()
+
+        // ---- Saved texts: the only thing Reader keeps, and only when the person presses Save ----
+        @JavascriptInterface fun savedAll(): String = SavedStore.all(this@MainActivity).toString()
+        @JavascriptInterface fun savedAdd(text: String, lang: String) { SavedStore.add(this@MainActivity, text, lang) }
+        @JavascriptInterface fun savedClear() { SavedStore.clear(this@MainActivity) }
 
         // ---- background player (the page's play button, when it runs inside the app) ----
         @JavascriptInterface fun playerLoad(itemsJson: String, lang: String, title: String, token: String) {
@@ -283,22 +297,20 @@ class MainActivity : ComponentActivity() {
 
     private fun pushBubble(on: Boolean) = web.post { web.evaluateJavascript("window.onBubbleState&&window.onBubbleState($on)", null) }
 
-    /** The Reader button: best through Accessibility (real text, no recording); otherwise by screen capture. */
+    /** Turns the Reader button on. When Reader is not yet allowed in Accessibility settings, the page shows the setup steps. */
     private fun enableBubble() {
+        Prefs(this).bubbleOn = true
         val service = ReaderAccessibilityService.instance
-        if (service != null) { service.showBubble(); pushBubble(true); return }
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Turn on the Reader button")
-            .setMessage("Best: allow Reader in Android's Accessibility settings. Reader can then read the real text of any page, with no screen recording. Android shows a warning because accessibility apps can see the screen. Reader looks only when you tap its button, and keeps nothing.\n\nOr use screen-capture mode, which reads a picture of the screen instead.")
-            .setPositiveButton("Open Accessibility settings") { _, _ ->
-                ReaderAccessibilityService.wantBubble = true      // the button appears as soon as Reader is switched on there
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                pushBubble(false)
-            }
-            .setNegativeButton("Use screen capture") { _, _ -> startCaptureBubble() }
-            .setNeutralButton("Cancel") { _, _ -> pushBubble(false) }
-            .setOnCancelListener { pushBubble(false) }
-            .show()
+        if (service != null) { service.showBubble(); pushBubble(true) } else pushBubble(false)
+    }
+
+    /** Is Reader switched on in Android's Accessibility settings? */
+    private fun isAccessibilityEnabled(): Boolean {
+        if (ReaderAccessibilityService.instance != null) return true
+        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+        val me = "$packageName/${ReaderAccessibilityService::class.java.name}"
+        val short = "$packageName/.ReaderAccessibilityService"
+        return enabled.split(':').any { it.equals(me, true) || it.equals(short, true) }
     }
 
     private fun startCaptureBubble() {
@@ -318,6 +330,7 @@ class MainActivity : ComponentActivity() {
         projection.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
 
     private fun disableBubble() {
+        Prefs(this).bubbleOn = false
         ReaderAccessibilityService.instance?.hideBubble()
         if (BubbleService.running) startService(Intent(this, BubbleService::class.java).setAction(BubbleService.ACTION_STOP))
         pushBubble(false)

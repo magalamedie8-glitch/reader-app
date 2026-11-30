@@ -172,3 +172,11 @@ button.row-item:active { background: var(--paper); }
 /* word being spoken (where the browser supports the Highlight API) */
 ::highlight(word) { background-color: var(--teal); color: #fff; }
 .subrow { display: flex; justify-content: center; margin-top: 12px; }
+
+/* first-time setup: big and plain */
+.big-text { font-size: 19px; color: var(--ink); }
+.steps { font-size: 20px; line-height: 1.5; padding-left: 30px; margin: 22px 0; }
+.steps li { margin-bottom: 14px; padding-left: 4px; }
+.help { padding: 18px; margin: 8px 0 18px; }
+.help p { margin: 0 0 12px; font-size: 17px; }
+.help .big { margin-bottom: 0; }

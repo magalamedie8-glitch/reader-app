@@ -28,7 +28,7 @@ import org.json.JSONObject
 
 /**
  * Screen-capture mode of the Reader button, for phones where Accessibility is not turned on (or older than Android 11).
- * It reads a picture of the screen with on-device OCR. Tap = read everything, press and hold = pick an area.
+ * It reads a picture of the screen with on-device OCR. Tap the button for its menu (Read, Pick, Save, Speed, Hide).
  * (With Accessibility on, ReaderAccessibilityService shows the button instead and reads the real text.)
  */
 class BubbleService : Service() {
@@ -39,7 +39,7 @@ class BubbleService : Service() {
 
     private val ui = Handler(Looper.getMainLooper())
     private lateinit var wm: WindowManager
-    private var bubble: FloatingBubble? = null
+    private var bubble: BubbleController? = null
     private var overlay: SelectOverlay? = null
     private var projection: MediaProjection? = null
     private var reader: ImageReader? = null
@@ -75,8 +75,8 @@ class BubbleService : Service() {
         reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
         vdisplay = projection!!.createVirtualDisplay("reader", w, h, m.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader!!.surface, null, null)
-        bubble = FloatingBubble(this, wm, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, { onTap() }, { grab(pick = true) })
-            .also { it.show(); it.setReading(PlayerService.instance?.playing == true) }
+        bubble = BubbleController(this, wm, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, { pick -> grab(pick) }, { stopSelf() })
+            .also { it.show() }
         PlayerService.observers.add(observer)
         running = true
         return START_NOT_STICKY
@@ -89,12 +89,6 @@ class BubbleService : Service() {
         val n = Notification.Builder(this, "reader").setContentTitle("Reader button is on")
             .setSmallIcon(R.drawable.ic_audio_lines).addAction(0, "Turn off", stop).build()
         ServiceCompat.startForeground(this, 1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-    }
-
-    private fun onTap() {
-        val player = PlayerService.instance
-        if (player?.playing == true) { player.pause(); return }      // tap again to stop
-        grab(pick = false)
     }
 
     private fun grab(pick: Boolean) {

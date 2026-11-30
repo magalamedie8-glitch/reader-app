@@ -42,6 +42,7 @@
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
     <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></symbol>
+    <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="m19 21-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></symbol>
   </svg>
 
   <div id="busy" class="busy" hidden><div class="bar"><div id="busy-bar"></div></div><span id="busy-text">Reading text…</span></div>
@@ -67,11 +68,37 @@
       </div>
     </section>
 
+    <!-- FIRST-TIME SETUP (Android app) -->
+    <section id="setup" class="screen" hidden>
+      <h1 class="hero">Let Reader read for you</h1>
+      <p class="lede big-text">Reader puts a round button on top of any page. Press it, and the page is read out loud.</p>
+      <p class="lede big-text">Android needs your permission first. It takes about one minute.</p>
+
+      <button id="setup-go" class="big filled">Turn on the Reader button</button>
+      <button id="setup-listen" class="big outline"><svg class="i"><use href="#i-volume-2"/></svg>Read these steps to me</button>
+
+      <ol class="steps">
+        <li>Press the green button above.</li>
+        <li>Find <b>Reader</b> in the list and press it.</li>
+        <li>Switch it <b>On</b>, then press <b>Allow</b> or <b>OK</b>.</li>
+        <li>Come back to this app. The round button will be there.</li>
+      </ol>
+
+      <div class="panel help">
+        <p><b>The switch is grey, or it says "restricted"?</b></p>
+        <p>This is Android keeping you safe. Press the button below. Then press the three dots <b>&#8942;</b> at the top right and choose <b>Allow restricted settings</b>. Go back and try step 1 again.</p>
+        <button id="setup-info" class="big outline">Open Reader's app page</button>
+      </div>
+
+      <button id="setup-capture" class="quiet">Cannot use this? Use the screen-capture way instead</button>
+      <button id="setup-skip" class="quiet">Not now</button>
+    </section>
+
     <!-- HISTORY -->
     <section id="history" class="screen" hidden>
-      <h1 class="title">History</h1>
+      <h1 class="title">Saved</h1>
       <div id="history-list"></div>
-      <button id="btn-clear" class="quiet">Clear history</button>
+      <button id="btn-clear" class="quiet">Delete all saved</button>
     </section>
 
     <!-- 5 SETTINGS -->
@@ -124,6 +151,7 @@
       <div class="subtop">
         <button class="circle ghost" data-back aria-label="Back"><svg class="i"><use href="#i-chevron-left"/></svg></button>
         <h1 id="reader-title">Scanned text</h1>
+        <button id="btn-save" class="circle white" aria-label="Save this text"><svg class="i"><use href="#i-bookmark"/></svg></button>
         <button id="btn-copy" class="circle white" aria-label="Copy text"><svg class="i"><use href="#i-copy"/></svg></button>
         <button id="btn-size" class="circle white" aria-label="Change text size"><svg class="i"><use href="#i-type"/></svg></button>
       </div>
@@ -171,7 +199,7 @@
 
   <nav id="tabs" class="tabs" aria-label="Main">
     <button data-tab="home" class="tab on"><span class="pill-i"><svg class="i"><use href="#i-house"/></svg></span>Home</button>
-    <button data-tab="history" class="tab"><span class="pill-i"><svg class="i"><use href="#i-history"/></svg></span>History</button>
+    <button data-tab="history" class="tab"><span class="pill-i"><svg class="i"><use href="#i-bookmark"/></svg></span>Saved</button>
     <button data-tab="settings" class="tab"><span class="pill-i"><svg class="i"><use href="#i-settings"/></svg></span>Settings</button>
   </nav>
 

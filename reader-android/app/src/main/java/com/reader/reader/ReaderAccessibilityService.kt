@@ -26,14 +26,12 @@ import org.json.JSONObject
 class ReaderAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile var instance: ReaderAccessibilityService? = null
-        /** Set by the app just before it opens Accessibility settings, so the button appears once the person is back. */
-        @Volatile var wantBubble = false
-        val bubbleShown: Boolean get() = instance?.bubble?.shown == true
+        val bubbleShown: Boolean get() = instance?.ctl?.shown == true
     }
 
     private val ui = Handler(Looper.getMainLooper())
     private lateinit var wm: WindowManager
-    private var bubble: FloatingBubble? = null
+    private var ctl: BubbleController? = null
     private var overlay: SelectOverlay? = null
 
     // Keeps the button's icon (play / pause) in step with the player.
@@ -42,8 +40,8 @@ class ReaderAccessibilityService : AccessibilityService() {
             try {
                 val o = JSONObject(json)
                 when (o.optString("t")) {
-                    "state" -> bubble?.setReading(o.optBoolean("playing"))
-                    "done" -> bubble?.setReading(false)
+                    "state" -> ctl?.setReading(o.optBoolean("playing"))
+                    "done" -> ctl?.setReading(false)
                 }
             } catch (e: Exception) { /* ignore */ }
         }
@@ -53,22 +51,19 @@ class ReaderAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        bubble = FloatingBubble(this, wm, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, { onTap() }, { onHold() })
+        ctl = BubbleController(this, wm, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, { pick -> read(pick) })
         PlayerService.observers.add(observer)
-        if (wantBubble) { wantBubble = false; showBubble() }
+        if (Prefs(this).bubbleOn) showBubble()          // the button is simply there, on every page, from now on
     }
 
-    fun showBubble() {
-        bubble?.show()
-        bubble?.setReading(PlayerService.instance?.playing == true)
-    }
+    fun showBubble() { ctl?.show() }
 
     fun hideBubble() {
         closeSelect()
-        bubble?.remove()
+        ctl?.remove()
     }
 
-    // No events are used; the service only works when the button is tapped.
+    // No events are used; the service only works when the button is used.
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
     override fun onInterrupt() {}
 
@@ -88,17 +83,9 @@ class ReaderAccessibilityService : AccessibilityService() {
         instance = null
     }
 
-    // ---- the button ----
-    private fun onTap() {
-        val player = PlayerService.instance
-        if (player?.playing == true) { player.pause(); return }       // tap again to stop
-        read(pick = false)
-    }
-
-    private fun onHold() = read(pick = true)
-
+    // ---- reading the screen ----
     private fun read(pick: Boolean) {
-        bubble?.hide()                                  // keep the button out of the text and the screenshot
+        ctl?.hide()                                     // keep the button out of the text and the screenshot
         ui.postDelayed({ capture(pick) }, 150)
     }
 
@@ -112,7 +99,7 @@ class ReaderAccessibilityService : AccessibilityService() {
         } else if (Build.VERSION.SDK_INT >= 30) {
             ocrFallback(pick)                           // a picture of text, a game, a drawing app...
         } else {
-            bubble?.unhide()
+            ctl?.unhide()
             toast("Nothing readable here. Screen-capture mode can read pictures of text.")
         }
     }
@@ -125,20 +112,20 @@ class ReaderAccessibilityService : AccessibilityService() {
                 val hw = r.hardwareBuffer
                 val bmp = Bitmap.wrapHardwareBuffer(hw, r.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
                 hw.close()
-                if (bmp == null) { bubble?.unhide(); toast("Could not read the screen"); return }
+                if (bmp == null) { ctl?.unhide(); toast("Could not read the screen"); return }
                 Ocr.words(InputImage.fromBitmap(bmp, 0),
                     { words -> deliver(bmp, words, pick, loose = false) },
-                    { bubble?.unhide(); toast("Could not read the screen") })
+                    { ctl?.unhide(); toast("Could not read the screen") })
             }
-            override fun onFailure(errorCode: Int) { bubble?.unhide(); toast("Could not look at the screen. Try again in a moment.") }
+            override fun onFailure(errorCode: Int) { ctl?.unhide(); toast("Could not look at the screen. Try again in a moment.") }
         })
     }
 
     /** Read everything, or let the person drag over what they want. */
     private fun deliver(shot: Bitmap?, words: List<OcrWord>, pick: Boolean, loose: Boolean) {
-        if (words.isEmpty()) { bubble?.unhide(); toast("No text found on this screen"); return }
+        if (words.isEmpty()) { ctl?.unhide(); toast("No text found on this screen"); return }
         if (pick) showSelect(shot, words, loose)
-        else { bubble?.unhide(); PlayerService.read(this, Select.textOf(words, words.indices.toSet()), "Reader") }
+        else { ctl?.unhide(); PlayerService.read(this, Select.textOf(words, words.indices.toSet()), "Reader") }
     }
 
     private fun showSelect(shot: Bitmap?, words: List<OcrWord>, loose: Boolean) {
@@ -156,7 +143,7 @@ class ReaderAccessibilityService : AccessibilityService() {
     private fun closeSelect() {
         overlay?.let { try { wm.removeView(it) } catch (e: Exception) { /* already gone */ } }
         overlay = null
-        bubble?.unhide()
+        ctl?.unhide()
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
