@@ -37,7 +37,9 @@ function blocksOf(root) {
   const out = [];
   root.querySelectorAll("h1,h2,h3,h4,h5,h6,p,li,pre,figcaption").forEach((el) => {
     const t = norm(el.textContent);
-    if (t.length >= 2) out.push(pause(t));
+    if (t.length < 2) return;
+    out.push(pause(t));
+    if (/^H[1-6]$/.test(el.tagName)) out.push("");      // a blank line after a heading: Reader pauses longer there
   });
   return out;
 }
@@ -70,6 +72,6 @@ export function extractArticle(html, env = {}) {
   if (blocks.join(" ").length < 200) blocks = fallbackBlocks(doc);
   if (!blocks.length) return { title: cleanTitle(title), text: "" };
   title = cleanTitle(title);
-  const head = title ? pause(title.replace(/[.!?]+$/, "")) + "\n" : "";
-  return { title, text: head + blocks.join("\n") };
+  const head = title ? pause(title.replace(/[.!?]+$/, "")) + "\n\n" : "";
+  return { title, text: (head + blocks.join("\n")).replace(/\s+$/, "") };
 }

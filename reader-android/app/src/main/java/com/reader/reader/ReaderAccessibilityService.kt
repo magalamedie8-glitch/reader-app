@@ -95,7 +95,7 @@ class ReaderAccessibilityService : AccessibilityService() {
         val blocks = if (root != null) ScreenText.collect(root, Rect(0, 0, dm.widthPixels, dm.heightPixels)) else emptyList()
         if (ScreenText.totalChars(blocks) >= 80) {
             // Real text: read it as it is.
-            deliver(null, blocks.mapIndexed { i, b -> OcrWord(b.text, b.box, i) }, pick, loose = true)
+            deliver(null, blocks.mapIndexed { i, b -> OcrWord(b.text, b.box, i, i, b.heading) }, pick, loose = true)
         } else if (Build.VERSION.SDK_INT >= 30) {
             ocrFallback(pick)                           // a picture of text, a game, a drawing app...
         } else {

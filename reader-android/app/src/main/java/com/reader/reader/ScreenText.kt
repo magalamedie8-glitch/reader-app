@@ -1,10 +1,11 @@
 package com.reader.reader
 
 import android.graphics.Rect
+import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 
 /** A piece of readable text on the screen and where it sits. */
-data class TextBlock(val text: String, val box: Rect)
+data class TextBlock(val text: String, val box: Rect, val heading: Boolean = false)
 
 /**
  * Reads the text that apps show on screen straight from Android's accessibility tree: no picture, no OCR.
@@ -36,13 +37,19 @@ object ScreenText {
                     val r = Rect()
                     n.getBoundsInScreen(r)
                     if (r.intersect(screen) && r.width() > 4 && r.height() > 4 && seen.add(raw + "@" + r.flattenToString()))
-                        out.add(TextBlock(speakable(raw), Rect(r)))
+                        out.add(TextBlock(speakable(raw), Rect(r), isHeading(n, raw)))
                 }
             }
             for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
         }
         walk(root, 0)
         return out
+    }
+
+    /** A title: marked as a heading by the app or page, or a short line with no full stop that looks like one. */
+    private fun isHeading(n: AccessibilityNodeInfo, raw: String): Boolean {
+        if (Build.VERSION.SDK_INT >= 28 && n.isHeading) return true
+        return raw.length <= 90 && raw.split(' ').size <= 12 && !Regex("[.!?…:;,]$").containsMatchIn(raw)
     }
 
     /** Headings, buttons and list rows rarely end with a full stop; add one so the voice pauses. */

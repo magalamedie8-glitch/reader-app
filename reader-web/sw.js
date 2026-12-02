@@ -1,8 +1,8 @@
 // Keeps the app's own files so Reader opens without a connection. Network first, so updates show up at once.
-const CACHE = "reader-v2";
+const CACHE = "reader-v3";
 const SHELL = [
   "./", "index.html", "style.css", "app.js", "ocr.js", "speaker.js", "select.js", "article.js",
-  "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png",
+  "privacy.html", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png",
 ];
 
 self.addEventListener("install", (e) => {

@@ -11,6 +11,14 @@ class Prefs(ctx: Context) {
     var rate: Float
         get() = p.getFloat("rate", 1f)
         set(v) = p.edit().putFloat("rate", v).apply()
+    /** How high or low the voice sounds (1 = normal). */
+    var pitch: Float
+        get() = p.getFloat("pitch", 1f)
+        set(v) = p.edit().putFloat("pitch", v).apply()
+    /** The voice the person picked from the Reader button; null = the phone's default for the language. */
+    var voiceName: String?
+        get() = p.getString("voiceName", null)
+        set(v) = p.edit().putString("voiceName", v).apply()
     /** The Reader button is shown over other apps (on by default; "Hide" in its menu turns it off). */
     var bubbleOn: Boolean
         get() = p.getBoolean("bubbleOn", true)

@@ -44,10 +44,29 @@ object Select {
     }
 
     /** The chosen words as reading text, in page order, with line wraps joined. */
+    private class Line(val text: String, val block: Int, val heading: Boolean)
+
+    /**
+     * The chosen words as reading text, in page order. Lines of one paragraph are joined into a flowing sentence,
+     * a new paragraph starts a new line, and a blank line follows a heading. The player turns those breaks into pauses.
+     */
     fun textOf(words: List<OcrWord>, chosen: Set<Int>): String {
         val lines = chosen.sorted().map { words[it] }
             .groupBy { it.line }.toSortedMap().values
-            .map { ws -> ws.joinToString(" ") { it.text } }
-        return Ocr.clean(lines.joinToString("\n"))
+            .map { ws -> Line(ws.joinToString(" ") { it.text }, ws.first().block, ws.any { it.heading }) }
+        val sb = StringBuilder()
+        for ((i, ln) in lines.withIndex()) {
+            if (i > 0) {
+                val prev = lines[i - 1]
+                when {
+                    prev.heading -> sb.append("\n\n")
+                    prev.block != ln.block -> sb.append('\n')
+                    sb.endsWith("-") -> sb.setLength(sb.length - 1)     // a word split across two lines
+                    else -> sb.append(' ')
+                }
+            }
+            sb.append(ln.text)
+        }
+        return sb.toString().trim()
     }
 }

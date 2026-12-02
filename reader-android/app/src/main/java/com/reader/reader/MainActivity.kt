@@ -224,9 +224,10 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun savedClear() { SavedStore.clear(this@MainActivity) }
 
         // ---- background player (the page's play button, when it runs inside the app) ----
-        @JavascriptInterface fun playerLoad(itemsJson: String, lang: String, title: String, token: String) {
+        @JavascriptInterface fun playerLoad(itemsJson: String, lang: String, title: String, token: String, pausesJson: String) {
             val a = JSONArray(itemsJson)
             PlayerService.items = List(a.length()) { a.getString(it) }
+            PlayerService.pauses = try { val p = JSONArray(pausesJson); List(p.length()) { p.getInt(it) } } catch (e: Exception) { emptyList() }
             PlayerService.lang = lang
             PlayerService.title = title
             PlayerService.token = token
@@ -306,14 +307,7 @@ class MainActivity : ComponentActivity() {
         if (service != null) { service.showBubble(); pushBubble(true) } else pushBubble(false)
     }
 
-    /** Is Reader switched on in Android's Accessibility settings? */
-    private fun isAccessibilityEnabled(): Boolean {
-        if (ReaderAccessibilityService.instance != null) return true
-        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
-        val me = "$packageName/${ReaderAccessibilityService::class.java.name}"
-        val short = "$packageName/.ReaderAccessibilityService"
-        return enabled.split(':').any { it.equals(me, true) || it.equals(short, true) }
-    }
+    private fun isAccessibilityEnabled() = Access.enabled(this)
 
     private fun startCaptureBubble() {
         if (!Settings.canDrawOverlays(this)) {

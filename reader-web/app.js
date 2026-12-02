@@ -668,6 +668,8 @@ function renderSettings() {
         onClick: () => (native?.playerPlay ? openVoiceSettings() : openVoiceDialog(prefs.lang, renderSettings)), trailing: chev() }),
       row({ icon: "play", title: "Hear a sample", sub: `Short sentence in ${langName(prefs.lang)}`, onClick: sample }),
     ),
+    label("About"),
+    panel(row({ icon: "settings", title: "Privacy", sub: "What Reader reads, keeps and sends", onClick: () => { location.href = "privacy.html"; }, trailing: chev() })),
   );
   renderLangChips();
 }

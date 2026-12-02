@@ -45,6 +45,8 @@ class PlayerService : Service() {
         @Volatile var lang: String = "en"
         @Volatile var title: String = "Reader"
         @Volatile var rate: Float = 1f
+        /** Pause (ms) after each sentence; longer after titles and between paragraphs. */
+        @Volatile var pauses: List<Int> = emptyList()
         /** Sleep minutes the page asked for, applied when the service starts. */
         @Volatile var pendingSleep: Int = 0
         /** Which page-side player loaded [items] (empty when the floating button did), so a page never replays someone else's text. */
@@ -54,10 +56,11 @@ class PlayerService : Service() {
 
         /** Read this text now, in the background (used by the floating button). */
         fun read(ctx: Context, text: String, title: String) {
-            val sentences = Sentences.split(text)
-            if (sentences.isEmpty()) return
+            val pieces = Sentences.pieces(text)
+            if (pieces.isEmpty()) return
             val prefs = Prefs(ctx)
-            items = sentences
+            items = pieces.map { it.text }
+            pauses = pieces.map { it.pauseAfter }
             lang = prefs.lang
             rate = prefs.rate
             PlayerService.title = title
@@ -166,6 +169,8 @@ class PlayerService : Service() {
             val used = pickLanguage(lang)
             emit(JSONObject().put("t", "voice").put("tag", used).put("has", true))
             tts?.setSpeechRate(rate)
+            tts?.setPitch(Prefs(this).pitch)
+            applyChosenVoice(used)
             // Swahili/English voices stumble on the Luganda letter ŋ; 'n' is the closest sound.
             flat = used != lang && (lang == "lg" || lang == "xog")
             for (k in current..minOf(current + AHEAD - 1, items.lastIndex)) enqueue(k, g)
@@ -220,6 +225,15 @@ class PlayerService : Service() {
         val s = items.getOrNull(k) ?: return
         val text = if (flat) s.replace('ŋ', 'n').replace('Ŋ', 'N') else s
         tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "$g:$k")
+        val pause = pauses.getOrNull(k) ?: 0
+        if (pause > 0) tts?.playSilentUtterance(pause.toLong(), TextToSpeech.QUEUE_ADD, "$g:$k:pause")   // a real gap: title, paragraph
+    }
+
+    /** The voice picked in the Reader button, if it speaks the language being used. */
+    private fun applyChosenVoice(usedLang: String) {
+        val name = Prefs(this).voiceName ?: return
+        val v = tts?.voices?.firstOrNull { it.name == name } ?: return
+        if (v.locale.language == Locale.forLanguageTag(usedLang).language) tts?.voice = v
     }
 
     private fun next(id: String?) {

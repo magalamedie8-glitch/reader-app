@@ -45,6 +45,20 @@ export function sentenceSpans(text) {
     .flatMap((sp) => splitLong(text, sp));
 }
 
+/**
+ * How long to pause (ms) after each sentence: a blank line (a title or a section break) gets the longest,
+ * a line break (a new paragraph) a shorter one, and sentences in the same paragraph none.
+ */
+export function sentencePauses(text, spans) {
+  return spans.map((sp, i) => {
+    if (i === spans.length - 1) return 0;
+    const gap = text.slice(sp.end, spans[i + 1].start);
+    if (/\n\s*\n/.test(gap)) return 1100;
+    if (gap.includes("\n")) return 650;
+    return 0;
+  });
+}
+
 export class Speaker {
   /**
    * cb.onVoice(usedTag, hasVoice)   which language is really being spoken
@@ -58,6 +72,8 @@ export class Speaker {
     this.text = "";
     this.tag = "en";
     this.spans = [];
+    this.pauses = [];         // ms to wait after each sentence (titles, paragraphs)
+    this.pauseScale = 1;      // tests make this small
     this.current = 0;
     this.rate = 1;
     this.voiceURI = null;     // null = automatic
@@ -73,6 +89,7 @@ export class Speaker {
     this.tag = tag;
     this.current = 0;
     this.spans = sentenceSpans(text);
+    this.pauses = sentencePauses(text, this.spans);
   }
 
   get count() { return this.spans.length; }
@@ -101,11 +118,15 @@ export class Speaker {
       // Swahili/English voices stumble on the Luganda letter ŋ; "n" is the closest sound
       // and keeps highlight positions aligned (same length).
       const flat = tag !== this.tag && (this.tag === "lg" || this.tag === "xog");
-      // Only a few sentences wait in the engine's queue; each finished one adds the next.
+      // Only a few sentences wait in the engine's queue; each finished one adds the next. After a title or a
+      // paragraph nothing more is queued until the pause has passed, so the gap is a real silence.
       const AHEAD = 4;
       const last = this.spans.length - 1;
-      const enqueue = (k) => {
-        if (this.gen !== myGen || k > last) return;
+      const pauseAfter = (k) => (this.pauses[k] || 0) * this.pauseScale;
+      let queued = this.current - 1;     // last sentence handed to the speech engine
+      let spoken = this.current - 1;     // last sentence the engine finished
+      let holding = false;               // waiting out a pause
+      const speak = (k) => {
         const { start, end } = this.spans[k];
         let s = this.text.slice(start, end);
         if (flat) s = s.replace(/ŋ/g, "n").replace(/Ŋ/g, "N");
@@ -130,13 +151,23 @@ export class Speaker {
         };
         u.onend = () => {
           if (this.gen !== myGen) return;
-          if (k === last) this.cb.onFinished?.();
-          else enqueue(k + AHEAD);
+          spoken = k;
+          if (k === last) { this.cb.onFinished?.(); return; }
+          if (holding && k === queued) {
+            setTimeout(() => { if (this.gen === myGen) { holding = false; refill(); } }, pauseAfter(k));
+          } else refill();
         };
         // Errors from cancel() ("interrupted"/"canceled") are expected and ignored.
         synth.speak(u);
       };
-      for (let k = this.current; k <= Math.min(this.current + AHEAD - 1, last); k++) enqueue(k);
+      const refill = () => {
+        while (!holding && queued < last && queued - spoken < AHEAD) {
+          const k = ++queued;
+          speak(k);
+          if (pauseAfter(k) > 0) holding = true;
+        }
+      };
+      refill();
     }, 60);
   }
 
@@ -169,6 +200,7 @@ export class NativeSpeaker {
     this.tag = "en";
     this.spans = [];
     this.items = [];
+    this.pauses = [];
     this.current = 0;
     this.rate = 1;
     this.voiceURI = null;      // voices are chosen in the phone's own text-to-speech settings
@@ -186,6 +218,7 @@ export class NativeSpeaker {
     this.current = 0;
     this.spans = sentenceSpans(text);
     this.items = this.spans.map(({ start, end }) => text.slice(start, end));
+    this.pauses = sentencePauses(text, this.spans);
     this.loaded = false;
     this.token = Math.random().toString(36).slice(2) + Date.now().toString(36);
   }
@@ -200,7 +233,7 @@ export class NativeSpeaker {
     let ours = false;
     try { ours = this.native.playerToken() === this.token; } catch { /* older app */ }
     if (!this.loaded || !ours) {              // first time, or the Reader button read something else in between
-      this.native.playerLoad(JSON.stringify(this.items), this.tag, this.title || "Reader", this.token);
+      this.native.playerLoad(JSON.stringify(this.items), this.tag, this.title || "Reader", this.token, JSON.stringify(this.pauses));
       this.loaded = true;
     }
     this.native.playerPlay(this.current, Number(this.rate), this.sleepMin);
