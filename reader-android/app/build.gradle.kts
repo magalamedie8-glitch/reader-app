@@ -16,6 +16,8 @@ android {
         targetSdk = 35
         versionCode = buildNumber
         versionName = "1.0.$buildNumber"
+        // "owner/repo", filled in by GitHub's build; empty on other builds (the update row is then hidden).
+        resValue("string", "update_repo", System.getenv("GITHUB_REPOSITORY") ?: "")
     }
 
     // Release signing: reads the READER_* values from C:\Users\<you>\.gradle\gradle.properties

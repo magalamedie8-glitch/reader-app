@@ -213,6 +213,14 @@ class MainActivity : ComponentActivity() {
     }
 
     inner class Bridge {
+        @JavascriptInterface fun updateRepo(): String = getString(R.string.update_repo)
+        /** Opens the download in the browser; Android then asks the person to approve the install. */
+        @JavascriptInterface fun openUpdate(url: String) = runOnUiThread {
+            if (url.startsWith("https://github.com/${getString(R.string.update_repo)}/releases/")) {
+                try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                catch (e: Exception) { Toast.makeText(this@MainActivity, "No browser found", Toast.LENGTH_SHORT).show() }
+            }
+        }
         @JavascriptInterface fun mainOnly(): Boolean = Prefs(this@MainActivity).mainOnly
         @JavascriptInterface fun setMainOnly(on: Boolean) { Prefs(this@MainActivity).mainOnly = on }
         /** Installed voices for the language (else Swahili, else English), sent to window.onVoices. */

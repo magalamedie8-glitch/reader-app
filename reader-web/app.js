@@ -666,6 +666,21 @@ function openVoiceSettings() {
   else toast("Install voices in your device's text-to-speech or language settings.");
 }
 
+// Only when the person presses the row: ask GitHub for the newest release.
+async function checkUpdate() {
+  try {
+    const res = await fetch(`https://api.github.com/repos/${native.updateRepo()}/releases/latest`);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const rel = await res.json();
+    const build = (v) => Number(String(v).split(".").pop()) || 0;
+    const apk = (rel.assets || []).find((a) => a.name.endsWith(".apk"));
+    if (!apk || build(rel.tag_name) <= build(native.appVersion())) toast("You have the newest Reader.");
+    else if (confirm("A newer Reader is ready. Download it now? Then open the file and press Install.")) native.openUpdate(apk.browser_download_url);
+  } catch {
+    toast("Could not check. Connect to the internet and try again.");
+  }
+}
+
 function renderSettings() {
   const body = $("settings-body");
   const chip = document.createElement("span");
@@ -704,6 +719,7 @@ function renderSettings() {
       row({ icon: "play", title: "Hear a sample", sub: `Short sentence in ${langName(prefs.lang)}`, onClick: sample }),
     ),
     label("About"),
+    ...(native?.updateRepo?.() ? [panel(row({ icon: "download", title: "Check for update", sub: "Needs internet", onClick: checkUpdate, trailing: chev() }))] : []),
     panel(row({ icon: "settings", title: "Privacy", sub: "What Reader reads, keeps and sends", onClick: () => { location.href = "privacy.html"; }, trailing: chev() })),
   );
   renderLangChips();
