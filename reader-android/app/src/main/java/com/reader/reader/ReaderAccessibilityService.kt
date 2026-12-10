@@ -125,7 +125,11 @@ class ReaderAccessibilityService : AccessibilityService() {
     private fun deliver(shot: Bitmap?, words: List<OcrWord>, pick: Boolean, loose: Boolean) {
         if (words.isEmpty()) { ctl?.unhide(); toast("No text found on this screen"); return }
         if (pick) showSelect(shot, words, loose)
-        else { ctl?.unhide(); PlayerService.read(this, Select.textOf(words, words.indices.toSet()), "Reader") }
+        else {
+            ctl?.unhide()
+            val main = words.indices.filter { !loose || !Spoken.isClutter(words[it].text) }.toSet()   // OCR gives single words, so only real text is filtered
+            PlayerService.read(this, Select.textOf(words, main), "Reader")
+        }
     }
 
     private fun showSelect(shot: Bitmap?, words: List<OcrWord>, loose: Boolean) {

@@ -1,5 +1,7 @@
 // On-device text detection in the browser (port of Ocr.kt).
-// Tesseract.js is loaded by index.html and exposes the global `Tesseract`.
+// Tesseract.js is loaded on first use and exposes the global `Tesseract`.
+
+import { loadScript, TESSERACT_URL } from "./lazy.js";
 
 // Language data to try for each app language, best first.
 // Luganda ("lug") may not be available in every Tesseract data set, so English is the fallback.
@@ -62,6 +64,39 @@ function collectWords(data) {
   return out;
 }
 
+// Inside the Android app the phone reads the picture itself (ML Kit), with no download.
+const pending = new Map();
+let count = 0;
+function nativeWords(native, canvas) {
+  window.onOcr = (id, ok, payload) => {
+    const p = pending.get(id);
+    if (!p) return;
+    pending.delete(id);
+    if (ok) p.resolve(JSON.parse(payload)); else p.reject(new Error(payload));
+  };
+  return new Promise((resolve, reject) => {
+    const id = String(++count);
+    pending.set(id, { resolve, reject });
+    native.ocrImage(id, canvas.toDataURL("image/jpeg", 0.92).split(",")[1]);
+    setTimeout(() => { if (pending.delete(id)) reject(new Error("Reading the picture took too long.")); }, 30000);
+  });
+}
+
+// Words -> text: a new line for each new paragraph.
+export function joinWords(words) {
+  let out = "";
+  words.forEach((w, i) => {
+    const prev = words[i - 1];
+    if (prev) {
+      if (w.block !== prev.block) out += "\n";
+      else if (w.line !== prev.line && out.endsWith("-")) out = out.slice(0, -1);
+      else out += " ";
+    }
+    out += w.text;
+  });
+  return out;
+}
+
 /**
  * file: a File/Blob from the camera, gallery or screen capture.
  * lang: "lg" | "xog" | "sw" | "en"
@@ -71,6 +106,12 @@ function collectWords(data) {
 export async function readLines(file, lang, progress = () => {}) {
   onProgress = progress;
   const canvas = await toCanvas(file);
+  const native = globalThis.window?.ReaderNative;
+  if (native?.ocrImage) {
+    const words = await nativeWords(native, canvas);
+    return { canvas, words, text: joinWords(words) };
+  }
+  await loadScript(TESSERACT_URL);
   let lastError;
   for (const spec of OCR_LANGS[lang] || ["eng"]) {
     try {

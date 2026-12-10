@@ -1,3 +1,4 @@
+import { loadScript, READABILITY_URL } from "./lazy.js";
 import { readLines } from "./ocr.js";
 import { normRect, pickWords, hitWord, textOf } from "./select.js";
 import { classify, extractArticle } from "./article.js";
@@ -400,7 +401,7 @@ async function processImage(file) {
   } catch (e) {
     console.error(e);
     setBusy(false);
-    toast("Could not read the image. Check your connection and try again.");
+    toast(native?.ocrImage ? "Could not read the image. Try a clearer photo." : "Could not read the image. Check your connection and try again.");
   }
 }
 for (const id of ["file-camera", "file-gallery"]) {
@@ -770,7 +771,9 @@ function fetchHtml(url) {
 async function readLink(url) {
   setBusy(true, null, "Opening the page…");
   try {
-    const art = extractArticle(await fetchHtml(url));
+    const html = await fetchHtml(url);
+    await loadScript(READABILITY_URL).catch(() => {});   // without it, the simple method is used
+    const art = extractArticle(html);
     setBusy(false);
     if (!art.text) { toast("No readable text found on that page."); return; }
     openReader(art.text, prefs.lang, art.title || "Web page");

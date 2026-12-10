@@ -286,6 +286,22 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread { web.evaluateJavascript(js, null) }
             }.start()
         }
+        /** Reads a photo with ML Kit, which is inside the APK, so it works with no internet. */
+        @JavascriptInterface fun ocrImage(id: String, base64: String) {
+            fun reply(ok: Boolean, out: String) = runOnUiThread {
+                web.evaluateJavascript("window.onOcr&&window.onOcr(${JSONObject.quote(id)},$ok,${JSONObject.quote(out)})", null)
+            }
+            try {
+                val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+                val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: error("Not a picture")
+                Ocr.words(com.google.mlkit.vision.common.InputImage.fromBitmap(bmp, 0), { words ->
+                    val list = JSONArray()
+                    for (w in words) list.put(JSONObject().put("text", w.text).put("line", w.line).put("block", w.block)
+                        .put("bbox", JSONObject().put("x0", w.box.left).put("y0", w.box.top).put("x1", w.box.right).put("y1", w.box.bottom)))
+                    reply(true, list.toString())
+                }, { reply(false, it.message ?: "failed") })
+            } catch (e: Exception) { reply(false, e.message ?: "failed") }
+        }
         @JavascriptInterface fun openVoiceSettings() {
             runOnUiThread {
                 try { startActivity(Intent("com.android.settings.TTS_SETTINGS")) }

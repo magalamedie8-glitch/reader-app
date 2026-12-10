@@ -4,6 +4,8 @@
 //                   which keeps reading when you leave the screen.
 // Both give the page the same calls and the same events.
 
+import { splitSentences, speakable, original } from "./speech.js";
+
 const synth = typeof window !== "undefined" ? window.speechSynthesis : null;
 
 export function allVoices() {
@@ -39,10 +41,7 @@ function splitLong(text, sp) {
 
 /** The sentences of a text as [{start, end}]. */
 export function sentenceSpans(text) {
-  return [...text.matchAll(/[^.!?\n]+[.!?]*/g)]
-    .filter((m) => m[0].trim())
-    .map((m) => ({ start: m.index, end: m.index + m[0].length }))
-    .flatMap((sp) => splitLong(text, sp));
+  return splitSentences(text).flatMap((sp) => splitLong(text, sp));
 }
 
 /**
@@ -130,7 +129,8 @@ export class Speaker {
         const { start, end } = this.spans[k];
         let s = this.text.slice(start, end);
         if (flat) s = s.replace(/ŋ/g, "n").replace(/Ŋ/g, "N");
-        const u = new SpeechSynthesisUtterance(s);
+        const said = speakable(s, tag);
+        const u = new SpeechSynthesisUtterance(said.text);
         u.lang = voice ? voice.lang : tag;
         if (voice) u.voice = voice;
         u.rate = this.rate;
@@ -144,10 +144,10 @@ export class Speaker {
           let start = e.charIndex;
           let len = e.charLength;
           if (!len) {                                  // length not reported: take the word that starts here
-            const m = /^(\s*)(\S+)/.exec(s.slice(start));
+            const m = /^(\s*)(\S+)/.exec(said.text.slice(start));
             if (m) { start += m[1].length; len = m[2].length; } else len = 1;
           }
-          this.cb.onWord?.(k, start, len);
+          this.cb.onWord?.(k, ...original(said, start, len));
         };
         u.onend = () => {
           if (this.gen !== myGen) return;
@@ -217,7 +217,8 @@ export class NativeSpeaker {
     this.tag = tag;
     this.current = 0;
     this.spans = sentenceSpans(text);
-    this.items = this.spans.map(({ start, end }) => text.slice(start, end));
+    this.said = this.spans.map(({ start, end }) => speakable(text.slice(start, end), tag));
+    this.items = this.said.map((x) => x.text);
     this.pauses = sentencePauses(text, this.spans);
     this.loaded = false;
     this.token = Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -253,7 +254,7 @@ export class NativeSpeaker {
   handle(ev) {
     switch (ev.t) {
       case "range": this.current = ev.k; this.cb.onRange?.(ev.k, this.spans.length); break;
-      case "word": this.cb.onWord?.(ev.k, ev.s, ev.l); break;
+      case "word": if (this.said?.[ev.k]) this.cb.onWord?.(ev.k, ...original(this.said[ev.k], ev.s, ev.l)); break;
       case "voice": this.cb.onVoice?.(ev.tag, ev.has); break;
       case "state": if (ev.k != null) this.current = ev.k; this.cb.onState?.(!!ev.playing); break;
       case "done": this.cb.onFinished?.(); break;

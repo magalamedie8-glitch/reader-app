@@ -21,4 +21,6 @@ Open the address it prints in Edge (http://localhost:3000).
 - select.js                  picking words with a dragged rectangle
 - article.js                 link -> clean article text (Mozilla Readability)
 - speaker.js                 sentence-by-sentence reading; in the Android app it hands over to the background player
+- speech.js                  sentence endings and spoken clean-up
+- lazy.js                    loads helper scripts only when needed
 - manifest.webmanifest, sw.js, icons/   installable web app + share target

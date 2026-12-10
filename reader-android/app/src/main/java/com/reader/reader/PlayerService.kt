@@ -223,7 +223,8 @@ class PlayerService : Service() {
     // ---- speaking ----
     private fun enqueue(k: Int, g: Int) {
         val s = items.getOrNull(k) ?: return
-        val text = if (flat) s.replace('ŋ', 'n').replace('Ŋ', 'N') else s
+        val said = if (token.isEmpty()) Spoken.clean(s, lang).ifBlank { " " } else s     // the page cleans its own
+        val text = if (flat) said.replace('ŋ', 'n').replace('Ŋ', 'N') else said
         tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "$g:$k")
         val pause = pauses.getOrNull(k) ?: 0
         if (pause > 0) tts?.playSilentUtterance(pause.toLong(), TextToSpeech.QUEUE_ADD, "$g:$k:pause")   // a real gap: title, paragraph
