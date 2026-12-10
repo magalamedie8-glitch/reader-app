@@ -61,6 +61,13 @@ function collectWords(data) {
       if (text && w.bbox && (w.confidence == null || w.confidence >= 25)) out.push({ text, bbox: w.bbox, line: li });
     });
   });
+  // The browser reader gives no paragraphs: a wide gap between lines starts a new one.
+  let block = 0;
+  out.forEach((w, i) => {
+    const prev = out[i - 1];
+    if (prev && w.line !== prev.line && w.bbox.y0 - prev.bbox.y1 > 0.8 * (prev.bbox.y1 - prev.bbox.y0)) block++;
+    w.block = block;
+  });
   return out;
 }
 

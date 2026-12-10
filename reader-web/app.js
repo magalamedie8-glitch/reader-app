@@ -1,4 +1,6 @@
 import { loadScript, READABILITY_URL } from "./lazy.js";
+import { openEpub, keepBook, lastBook } from "./epub.js";
+import { openPdf } from "./pdfbook.js";
 import { readLines } from "./ocr.js";
 import { normRect, pickWords, hitWord, textOf } from "./select.js";
 import { classify, extractArticle } from "./article.js";
@@ -157,6 +159,10 @@ function pickLang(tag) {
 
 // ---------- home / history ----------
 function renderHome() {
+  lastBook().then((b) => {
+    $("btn-continue").hidden = !b;
+    if (b) $("btn-continue").textContent = "Continue: " + b.title;
+  }).catch(() => {});
   renderBubbleHome();
   const list = scans.all().slice(0, 3);
   $("recent-wrap").hidden = !list.length;
@@ -186,7 +192,7 @@ function voiceLabel(tag) {
 // The voices on offer: from the phone inside the app, from the browser otherwise.
 function listVoices(tag) {
   if (!native?.listVoices) {
-    const list = candidates(tag).list.map((v) => ({ id: v.voiceURI, lang: v.lang, online: !v.localService }));
+    const list = candidates(tag.split(":")[0]).list.map((v) => ({ id: v.voiceURI, lang: v.lang, online: !v.localService }));
     return Promise.resolve({ selected: prefs.voices[tag] || "", list });
   }
   return new Promise((resolve) => {
@@ -205,9 +211,11 @@ function hearVoice(id, lang) {
 }
 async function openVoiceDialog(tag, onChosen) {
   const { selected, list } = await listVoices(tag);
-  const cards = [{ id: "", name: "Automatic", lang: "" }, ...list.map((v, i) => ({
+  const cards = [{ id: "", name: tag.includes(":") ? "Same as paragraphs" : "Automatic", lang: "" }, ...list.map((v, i) => ({
     ...v, name: `Voice ${i + 1} (${v.lang})${v.online ? ", needs internet" : ""}` }))];
-  $("dialog-title").textContent = `Voice for ${langName(tag)}`;
+  const [base, role] = tag.split(":");
+  const part = role === "title" ? "titles" : role === "sub" ? "subtitles" : "paragraphs";
+  $("dialog-title").textContent = `${langName(base)} voice for ${part}`;
   $("dialog-opts").replaceChildren(...cards.map((o) => {
     const line = document.createElement("div");
     line.className = "prow";
@@ -253,9 +261,12 @@ let readSize = 21;
 
 const speakerCallbacks = {
   onVoice(tag, hasVoice) { setVoicePill(tag, hasVoice); },
-  onRange(i, total) { clearWord(); highlight(i); setProgress((i + 1) / total); },
+  onRange(i, total) { if (reading) store.set("place:" + reading.book.title, [reading.i, i]); clearWord(); highlight(i); setProgress((i + 1) / total); },
   onWord(k, start, len) { highlightWord(k, start, len); },
-  onFinished() { setPlaying(false); setProgress(1); highlight(-1); },
+  onFinished() {
+    setPlaying(false); setProgress(1); highlight(-1);
+    if (reading && reading.i < reading.book.chapters.length - 1) showChapter(reading.book, reading.i + 1, 0, true);
+  },
   onState(on) { setPlaying(on); },          // the Android player was paused or resumed from the notification
   onSleep() { setPlaying(false); setSleep(0); toast("Sleep timer ended."); },
 };
@@ -272,6 +283,7 @@ function setVoicePill(usedTag, hasVoice) {
 function applyVoicePrefs(tag, rate) {
   speaker.rate = rate;
   speaker.voiceURI = prefs.voices[tag] || null;
+  speaker.roleVoices = { title: prefs.voices[`${tag}:title`], sub: prefs.voices[`${tag}:sub`] };
 }
 function setPlaying(on) {
   playing = on;
@@ -285,6 +297,7 @@ function setPlaying(on) {
 function setProgress(p) { progress = p; $("progress-bar").style.width = Math.round(p * 100) + "%"; }
 function highlight(i) {
   sentenceEls.forEach((el, k) => el.classList.toggle("on", k === i));
+  document.querySelectorAll("#reader-text .p").forEach((p) => p.classList.toggle("now", p === sentenceEls[i]?.parentNode));
   if (i >= 0) sentenceEls[i]?.scrollIntoView({ block: "center", behavior: reduceMotion ? "auto" : "smooth" });
 }
 
@@ -307,21 +320,78 @@ function renderText(text) {
   box.replaceChildren();
   sentenceEls = [];
   let pos = 0;
+  let para = null;
   speaker.spans.forEach((sp, i) => {
     const gap = text.slice(pos, sp.start);
-    if (gap.includes("\n")) box.append(document.createElement("br"), document.createElement("br"));
-    else if (gap) box.append(document.createTextNode(gap));
+    if (!para || gap.includes("\n")) {
+      para = document.createElement("div");
+      para.className = "p";
+      box.append(para);
+    } else if (gap) para.append(document.createTextNode(gap));
     const el = document.createElement("span");
     el.className = "s";
     el.textContent = text.slice(sp.start, sp.end);
     el.addEventListener("click", () => { setPlaying(true); speaker.play(i); });
-    box.append(el);
+    para.append(el);
     sentenceEls.push(el);
     pos = sp.end;
   });
 }
 
+// ---------- books ----------
+let reading = null;       // { book, i } while a book chapter is open
+function showChapter(book, i, k = 0, play = false) {
+  const sleepLeft = reading && sleepMin ? Math.max(1, Math.ceil((sleepEnds - Date.now()) / 60000)) : 0;
+  openReader(book.chapters[i].text, prefs.lang, book.title);
+  reading = { book, i };
+  $("c-chapters").hidden = false;
+  if (sleepLeft) setSleep(sleepLeft);
+  speaker.current = Math.min(k, speaker.count - 1);
+  if (k) highlight(speaker.current);
+  store.set("place:" + book.title, [i, k]);
+  if (play) startPlayback();
+}
+function resume(book) {
+  const [i, k] = store.get("place:" + book.title, [0, 0]);
+  showChapter(book, Math.min(i, book.chapters.length - 1), k);
+}
+async function openBook(blob) {
+  setBusy(true, null, "Opening the book…");
+  try {
+    const pdf = (await blob.slice(0, 5).text()) === "%PDF-";
+    const book = pdf ? await openPdf(blob) : await openEpub(blob);
+    if (pdf && !book.chapters.length) { setBusy(false); toast("This PDF is made of pictures. Reader cannot read it as a book yet."); return; }
+    if (!book.chapters.length) throw new Error("empty");
+    await keepBook(book).catch(() => {});
+    resume(book);
+  } catch (e) {
+    console.warn(e);
+    toast("Could not open this book. It may be protected or damaged.");
+  }
+  setBusy(false);
+}
+$("btn-book").addEventListener("click", () => $("file-book").click());
+$("file-book").addEventListener("change", (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) openBook(f); });
+$("btn-continue").addEventListener("click", async () => { const b = await lastBook(); if (b) resume(b); });
+$("c-chapters").addEventListener("click", () => {
+  const { book, i } = reading;
+  $("dialog-title").textContent = "Chapters";
+  $("dialog-opts").replaceChildren(...book.chapters.map((c, n) => {
+    const b = document.createElement("button");
+    b.className = "opt";
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", String(n === i));
+    b.innerHTML = '<span class="radio"></span><span></span>';
+    b.lastChild.textContent = c.name;
+    b.addEventListener("click", () => { closeDialog(); showChapter(book, n); });
+    return b;
+  }));
+  $("dialog").hidden = false;
+});
+
 function openReader(text, tag, title = "Scanned text") {
+  reading = null;
+  $("c-chapters").hidden = true;
   speaker.stop();
   $("reader-title").textContent = title;
   readerText = text; readerLang = tag;
@@ -375,8 +445,10 @@ $("btn-copy").addEventListener("click", async () => {
 // ---------- sleep timer, lock-screen controls, keeping the browser awake ----------
 const SLEEPS = [0, 15, 30, 60];
 let sleepMin = 0;
+let sleepEnds = 0;
 function setSleep(min) {
   sleepMin = min;
+  sleepEnds = Date.now() + min * 60000;
   speaker.sleep(min);
   $("sleep-val").textContent = min ? `Sleep in ${min} min` : "Sleep timer: Off";
 }
@@ -488,7 +560,6 @@ $("c-shoot").addEventListener("click", () => {
 // ---------- pick an area (the "snip" step) ----------
 let pick = null;          // { canvas, words, text, sel:Set, els:[], W, H }
 let selectMode = true;    // false = a finger drag scrolls the picture instead
-let addMode = false;      // true = the next drag adds to the selection
 let drag = null;
 
 function openPick(res) {
@@ -507,7 +578,7 @@ function openPick(res) {
     return d;
   }));
   pick = { ...res, sel: new Set(), els: [...layer.children], W, H };
-  setAddMode(false);
+  setOnly(null);
   setSelectMode(true);
   paintPick(pick.sel);
   openSub("pick");
@@ -518,7 +589,7 @@ function paintPick(set) {
   const n = set.size;
   $("p-info").textContent = n
     ? `${n} word${n === 1 ? "" : "s"} selected`
-    : "Drag over the text you want read. Tap a word to add or remove it.";
+    : "Tap where to start reading, or drag over the text you want.";
   $("p-read").disabled = !n;
 }
 
@@ -542,7 +613,7 @@ stage.addEventListener("pointerdown", (e) => {
   stage.setPointerCapture(e.pointerId);
   drag = {
     start: stagePoint(e), cx: e.clientX, cy: e.clientY, moved: false,
-    additive: addMode || e.shiftKey || e.ctrlKey, preview: new Set(),
+    additive: e.shiftKey || e.ctrlKey, preview: new Set(),
   };
   e.preventDefault();
 });
@@ -562,18 +633,20 @@ stage.addEventListener("pointerup", (e) => {
   showRect(null);
   if (d.moved) {
     pick.sel = d.additive ? new Set([...pick.sel, ...d.preview]) : d.preview;
+    setOnly(null);
   } else {
-    // a tap: add or remove the word under the finger
+    // a tap: from this paragraph to the end
     const p = stagePoint(e);
     const slop = (6 * pick.W) / stage.getBoundingClientRect().width;
     const i = hitWord(pick.words, p.x, p.y, slop);
     if (i >= 0) {
-      const s = new Set(pick.sel);
-      if (s.has(i)) s.delete(i); else s.add(i);
-      pick.sel = s;
+      const block = (w) => w.block ?? w.line;
+      const here = block(pick.words[i]);
+      const all = pick.words.map((_, k) => k);
+      pick.sel = new Set(all.filter((k) => block(pick.words[k]) >= here));
+      setOnly(new Set(all.filter((k) => block(pick.words[k]) === here)));
     }
   }
-  if (d.additive) setAddMode(false);
   paintPick(pick.sel);
 });
 stage.addEventListener("pointercancel", () => { drag = null; showRect(null); if (pick) paintPick(pick.sel); });
@@ -584,15 +657,15 @@ function setSelectMode(on) {
   $("p-m-select").setAttribute("aria-pressed", String(on));
   $("p-m-scroll").setAttribute("aria-pressed", String(!on));
 }
-function setAddMode(on) {
-  addMode = on;
-  $("p-add").setAttribute("aria-pressed", String(on));
-  $("p-add").classList.toggle("on", on);
+function setOnly(set) {
+  pick.only = set;
+  $("p-add").hidden = !set;
+  $("p-read").textContent = set ? "Read from here" : "Read selection";
 }
 $("p-m-select").addEventListener("click", () => setSelectMode(true));
 $("p-m-scroll").addEventListener("click", () => setSelectMode(false));
-$("p-add").addEventListener("click", () => setAddMode(!addMode));
-$("p-clear").addEventListener("click", () => { pick.sel = new Set(); paintPick(pick.sel); });
+$("p-add").addEventListener("click", () => readPicked(textOf(pick.words, pick.only)));
+$("p-clear").addEventListener("click", () => { pick.sel = new Set(); setOnly(null); paintPick(pick.sel); });
 function readPicked(text) { openReader(text, prefs.lang); }
 $("p-read").addEventListener("click", () => { const t = textOf(pick.words, pick.sel); if (t) readPicked(t); });
 $("p-all").addEventListener("click", () => readPicked(pick.text));
@@ -716,9 +789,14 @@ function renderSettings() {
     panel(
       row({ icon: "audio-lines", title: `Voice for ${langName(prefs.lang)}`, sub: voiceLabel(prefs.lang) || "Phone voice",
         onClick: () => (native?.playerPlay && !native.listVoices ? openVoiceSettings() : openVoiceDialog(prefs.lang, renderSettings)), trailing: chev() }),
+      ...(native?.playerPlay && !native.listVoices ? [] : [["title", "Titles"], ["sub", "Subtitles"]].map(([role, name]) => row({
+        icon: "type", title: name, sub: prefs.voices[`${prefs.lang}:${role}`] ? "Its own voice" : "Same as paragraphs",
+        onClick: () => openVoiceDialog(`${prefs.lang}:${role}`, renderSettings), trailing: chev() }))),
       row({ icon: "play", title: "Hear a sample", sub: `Short sentence in ${langName(prefs.lang)}`, onClick: sample }),
     ),
     label("About"),
+    ...(native ? [] : [panel(row({ icon: "volume-2", title: "Record your voice", sub: "Help make a voice in your language",
+      onClick: () => { location.href = "voice-recorder.html"; }, trailing: chev() }))]),
     ...(native?.updateRepo?.() ? [panel(row({ icon: "download", title: "Check for update", sub: "Needs internet", onClick: checkUpdate, trailing: chev() }))] : []),
     panel(row({ icon: "settings", title: "Privacy", sub: "What Reader reads, keeps and sends", onClick: () => { location.href = "privacy.html"; }, trailing: chev() })),
   );
@@ -856,7 +934,9 @@ function checkNativeShare() {
   let s = null;
   try { s = JSON.parse(native.takeShare() || "null"); } catch { return; }
   if (!s) return;
-  if (s.kind === "image") {
+  if (s.kind === "book") {
+    fetch("/shared/file").then((r) => r.blob()).then(openBook).catch(() => toast("Could not open that book."));
+  } else if (s.kind === "image") {
     fetch("/shared/file").then((r) => r.blob()).then(processImage).catch(() => toast("Could not open the shared picture."));
   } else handleShared(s);
 }

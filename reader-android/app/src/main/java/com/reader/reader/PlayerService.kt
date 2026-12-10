@@ -94,6 +94,8 @@ class PlayerService : Service() {
     private var active = false        // the notification and lock-screen session are live
     private var foreground = false    // Android treats this as a foreground service right now
     private var flat = false
+    private var usedLanguage = "en"
+    private var baseVoice: android.speech.tts.Voice? = null     // the phone's default for the language
     private lateinit var session: MediaSession
     private var focus: AudioFocusRequest? = null
     private var sleepTask: Runnable? = null
@@ -170,7 +172,8 @@ class PlayerService : Service() {
             emit(JSONObject().put("t", "voice").put("tag", used).put("has", true))
             tts?.setSpeechRate(rate)
             tts?.setPitch(Prefs(this).pitch)
-            applyChosenVoice(used)
+            usedLanguage = used
+            baseVoice = tts?.voice
             // Swahili/English voices stumble on the Luganda letter ŋ; 'n' is the closest sound.
             flat = used != lang && (lang == "lg" || lang == "xog")
             for (k in current..minOf(current + AHEAD - 1, items.lastIndex)) enqueue(k, g)
@@ -227,6 +230,8 @@ class PlayerService : Service() {
         val text = if (flat) said.replace('ŋ', 'n').replace('Ŋ', 'N') else said
         // A title (followed by the long pause) is read a little slower and higher.
         val isTitle = (pauses.getOrNull(k) ?: 0) >= Sentences.HEADING_PAUSE
+        val first = pauses.indexOfFirst { it >= Sentences.HEADING_PAUSE }
+        applyChosenVoice(if (!isTitle) "" else if (k == first) "title" else "sub")
         tts?.setSpeechRate(if (isTitle) rate * 0.9f else rate)
         tts?.setPitch(Prefs(this).pitch * if (isTitle) 1.08f else 1f)
         tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "$g:$k")
@@ -234,11 +239,13 @@ class PlayerService : Service() {
         if (pause > 0) tts?.playSilentUtterance(pause.toLong(), TextToSpeech.QUEUE_ADD, "$g:$k:pause")   // a real gap: title, paragraph
     }
 
-    /** The voice picked in the Reader button, if it speaks the language being used. */
-    private fun applyChosenVoice(usedLang: String) {
-        val name = Prefs(this).voiceFor(lang) ?: return
-        val v = tts?.voices?.firstOrNull { it.name == name } ?: return
-        if (v.locale.language == Locale.forLanguageTag(usedLang).language) tts?.voice = v
+    /** The voice for this role ("title", "sub" or "" for paragraphs); a role with no choice uses the paragraph voice. */
+    private fun applyChosenVoice(role: String) {
+        val prefs = Prefs(this)
+        val language = Locale.forLanguageTag(usedLanguage).language
+        fun find(name: String?) = tts?.voices?.firstOrNull { it.name == name && it.locale.language == language }
+        val v = (if (role.isEmpty()) null else find(prefs.voiceFor("$lang:$role"))) ?: find(prefs.voiceFor(lang)) ?: baseVoice
+        if (v != null) tts?.voice = v
     }
 
     private fun next(id: String?) {

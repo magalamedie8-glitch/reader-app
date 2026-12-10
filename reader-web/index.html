@@ -9,6 +9,10 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <style>
+    .rtext .p { padding: 6px 8px; margin: 0 -8px 12px; border-radius: 10px; }
+    .rtext .p.now { background: #EAF6F3; }
+  </style>
 </head>
 <body>
   <!-- Icon set (Lucide-style strokes), used as <svg class="i"><use href="#i-name"/></svg> -->
@@ -55,6 +59,8 @@
       <p class="lede">Snap a page, share a link, or upload an image and Reader reads it to you.</p>
       <button id="btn-camera" class="big filled"><svg class="i"><use href="#i-camera"/></svg>Take a photo</button>
       <button id="btn-gallery" class="big outline"><svg class="i"><use href="#i-upload"/></svg>Upload an image</button>
+      <button id="btn-book" class="big outline">Open a book (EPUB)</button>
+      <button id="btn-continue" class="big outline" hidden></button>
       <button id="btn-screen" class="big outline" hidden><svg class="i"><use href="#i-monitor"/></svg>Capture screen</button>
       <button id="btn-paste" class="quiet">Or paste text or a link</button>
       <div id="bubble-home" class="panel gap" hidden></div>
@@ -135,7 +141,7 @@
       <div class="sheet picksheet">
         <p id="p-info" class="pinfo"></p>
         <div class="prow">
-          <button id="p-add" class="pill" aria-pressed="false"><svg class="i"><use href="#i-plus"/></svg>Add area</button>
+          <button id="p-add" class="pill" hidden>Only this</button>
           <button id="p-clear" class="pill">Clear</button>
           <button id="p-all" class="pill">Read all</button>
         </div>
@@ -169,6 +175,7 @@
           <button id="c-voice" class="circle white" aria-label="Choose voice"><svg class="i"><use href="#i-volume-2"/></svg></button>
         </div>
         <div class="subrow">
+          <button id="c-chapters" class="pill" hidden>Chapters</button>
           <button id="c-sleep" class="pill"><svg class="i"><use href="#i-moon"/></svg><span id="sleep-val">Sleep timer: Off</span></button>
         </div>
       </div>
@@ -212,6 +219,7 @@
   <div id="toast" class="toast" role="status" hidden></div>
 
   <input id="file-camera" type="file" accept="image/*" capture="environment" hidden>
+  <input id="file-book" type="file" accept=".epub,application/epub+zip" hidden>
   <input id="file-gallery" type="file" accept="image/*" hidden>
 
   <script type="module" src="app.js"></script>

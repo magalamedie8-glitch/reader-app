@@ -33,16 +33,16 @@ class SelectOverlay(
 
     private val dp = ctx.resources.displayMetrics.density
     private var selected: Set<Int> = emptySet()
-    private var addMode = false
+    private var only: Set<Int> = emptySet()   // the tapped paragraph by itself
 
     private val readBtn = pill("Read", true) { onRead(Select.textOf(words, selected)) }
-    private val addBtn = pill("+ Add", false) { setAdd(!addMode) }
+    private val onlyBtn = pill("Only this", false) { onRead(Select.textOf(words, only)) }
 
     init {
         addView(Surface(ctx), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         val hint = TextView(ctx).apply {
-            text = "Drag over the text to read, or tap a word"
+            text = "Tap where to start reading, or drag over text"
             setTextColor(Color.WHITE); textSize = 14f; gravity = Gravity.CENTER
             setPadding((16 * dp).toInt(), (10 * dp).toInt(), (16 * dp).toInt(), (10 * dp).toInt())
             background = GradientDrawable().apply { cornerRadius = 22 * dp; setColor(Color.argb(210, 27, 31, 42)) }
@@ -56,7 +56,7 @@ class SelectOverlay(
                 else words.indices.toSet()
             onRead(Select.textOf(words, chosen))
         }
-        listOf(pill("Cancel", false) { onCancel() }, all, addBtn, readBtn).forEach {
+        listOf(pill("Cancel", false) { onCancel() }, all, onlyBtn, readBtn).forEach {
             bar.addView(it, LinearLayout.LayoutParams(0, (48 * dp).toInt(), 1f).apply {
                 marginStart = (4 * dp).toInt(); marginEnd = (4 * dp).toInt()
             })
@@ -75,15 +75,20 @@ class SelectOverlay(
         setOnClickListener { onClick() }
     }
 
-    private fun setAdd(on: Boolean) {
-        addMode = on
-        (addBtn.background as GradientDrawable).setColor(Color.parseColor(if (on) "#CCE9E4" else "#FFFFFF"))
+    /** A tap picks that paragraph and everything after it on this screen. */
+    private fun startAt(i: Int) {
+        val block = words[i].block
+        only = words.indices.filter { words[it].block == block }.toSet()
+        val rest = words.indices.filter { words[it].block >= block }.toSet()
+        selected = if (loose && Prefs(context).mainOnly)
+            only + rest.intersect(Spoken.mainText(words.map { it.text }, words.map { it.heading })) else rest
     }
 
     private fun refresh() {
         readBtn.isEnabled = selected.isNotEmpty()
         readBtn.alpha = if (selected.isEmpty()) 0.45f else 1f
-        readBtn.text = if (selected.isEmpty()) "Read" else "Read (${selected.size})"
+        readBtn.text = if (only.isEmpty()) "Read" else "From here"
+        onlyBtn.visibility = if (only.isEmpty()) View.INVISIBLE else View.VISIBLE
     }
 
     /** Draws the frozen screen and handles the drag. */
@@ -97,14 +102,13 @@ class SelectOverlay(
         private var sx = 0f
         private var sy = 0f
         private var moved = false
-        private var additive = false
         private var rect: RectF? = null
         private var preview: Set<Int> = emptySet()
 
         override fun onDraw(c: Canvas) {
             shot?.let { c.drawBitmap(it, 0f, 0f, null) }
             val r = rect
-            val show = if (r != null) (if (additive) selected + preview else preview) else selected
+            val show = if (r != null) preview else selected
 
             // dim everything except the words and area being picked
             val bright = Path()
@@ -122,7 +126,7 @@ class SelectOverlay(
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    sx = e.x; sy = e.y; moved = false; additive = addMode
+                    sx = e.x; sy = e.y; moved = false
                     rect = null; preview = emptySet()
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -136,13 +140,13 @@ class SelectOverlay(
                 }
                 MotionEvent.ACTION_UP -> {
                     if (moved) {
-                        selected = if (additive) selected + preview else preview
+                        selected = preview
+                        only = emptySet()
                     } else {
                         val i = Select.hit(words, e.x, e.y, 8 * dp)
-                        if (i >= 0) selected = if (i in selected) selected - i else selected + i
+                        if (i >= 0) startAt(i)
                     }
                     rect = null; preview = emptySet()
-                    if (additive) setAdd(false)
                     refresh(); invalidate()
                 }
                 MotionEvent.ACTION_CANCEL -> { rect = null; preview = emptySet(); invalidate() }

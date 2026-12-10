@@ -1,8 +1,8 @@
 // Keeps the app's own files so Reader opens without a connection. Network first, so updates show up at once.
-const CACHE = "reader-v5";
+const CACHE = "reader-v8";
 const CDN = "reader-cdn-v1";
 const SHELL = [
-  "./", "index.html", "style.css", "app.js", "ocr.js", "speaker.js", "select.js", "article.js", "lazy.js", "speech.js",
+  "./", "index.html", "style.css", "app.js", "ocr.js", "speaker.js", "select.js", "article.js", "lazy.js", "speech.js", "epub.js", "voice-recorder.html", "pdfbook.js", "vendor/pdf.min.js", "vendor/pdf.worker.min.js",
   "privacy.html", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png",
 ];
 

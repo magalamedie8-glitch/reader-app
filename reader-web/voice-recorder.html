@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reader voice recorder</title>
+<style>
+  :root { --bg:#F6F4EF; --card:#fff; --ink:#1B1F2A; --muted:#5B6170; --teal:#0F766E; --line:#D8D4C8; }
+  @media (prefers-color-scheme: dark) { :root { color-scheme:dark; --bg:#12151C; --card:#1B1F2A; --ink:#F6F4EF; --muted:#A9AFBD; --line:#3A4050; } }
+  body { margin:0; background:var(--bg); color:var(--ink); font:18px/1.5 system-ui,sans-serif; }
+  main { max-width:560px; margin:auto; padding:20px; }
+  .say { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:20px; font-size:24px; }
+  input,textarea,button { font:inherit; width:100%; box-sizing:border-box; margin:6px 0; padding:12px; border-radius:14px; border:1px solid var(--line); background:var(--card); color:var(--ink); }
+  button { cursor:pointer; border-color:var(--teal); }
+  button.main { background:var(--teal); color:#fff; font-weight:600; }
+  button:disabled { opacity:.4; }
+  audio { width:100%; } .muted { color:var(--muted); font-size:15px; } [hidden] { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Record your voice</h1>
+  <p class="muted">Recordings stay in this browser until you download them.</p>
+
+  <section id="setup">
+    <input id="name" placeholder="Your full name">
+    <input id="lang" placeholder="Language you will speak">
+    <textarea id="list" rows="7" placeholder="Paste your sentences here, one per line"></textarea>
+    <button id="next" class="main">Continue</button>
+  </section>
+
+  <section id="work" hidden>
+    <p id="where" class="muted"></p>
+    <p id="say" class="say"></p>
+    <button id="rec" class="main">Start recording</button>
+    <audio id="play" controls hidden></audio>
+    <p id="msg" role="status"></p>
+    <button id="skip">Next sentence</button>
+    <button id="back">Previous sentence</button>
+    <button id="save">Download my recordings</button>
+    <button id="wipe">Delete everything</button>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let me = null, clips = {}, at = 0, recorder = null, db;
+
+const store = (mode, work) => new Promise((ok, no) => {
+  const r = work(db.transaction("c", mode).objectStore("c"));
+  r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+});
+
+// 16-bit mono WAV at 22050 Hz, the rate medium Piper voices use.
+function wav(samples) {
+  const v = new DataView(new ArrayBuffer(44 + samples.length * 2));
+  const text = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  text(0, "RIFF"); v.setUint32(4, 36 + samples.length * 2, true); text(8, "WAVEfmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 22050, true); v.setUint32(28, 44100, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  text(36, "data"); v.setUint32(40, samples.length * 2, true);
+  samples.forEach((s, i) => v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, s)) * 32767, true));
+  return new Uint8Array(v.buffer);
+}
+
+// Step -1 is consent, spoken aloud with three random words; then the sentences.
+const line = () => at < 0
+  ? `I am ${me.name}. I agree to my voice being recorded and made into a ${me.lang} computer voice for Reader, a free app that earns from adverts. My recordings may be stored for future Reader voices. I can withdraw this later. My check words are ${me.words}.`
+  : me.lines[at];
+
+function show() {
+  const done = Object.keys(clips).filter((k) => k !== "-1");
+  const minutes = done.reduce((t, k) => t + clips[k].seconds, 0) / 60;
+  $("where").textContent = at < 0 ? "First, read your consent aloud" : `Sentence ${at + 1} of ${me.lines.length}. Recorded: ${minutes.toFixed(1)} minutes`;
+  $("say").textContent = line();
+  const c = clips[at];
+  $("play").hidden = !c;
+  if (c) $("play").src = URL.createObjectURL(new Blob([c.data], { type: "audio/wav" }));
+  $("rec").textContent = recorder ? "Stop" : c ? "Record again" : "Start recording";
+  $("skip").disabled = !!recorder || !clips[-1] || at >= me.lines.length - 1;
+  $("back").disabled = !!recorder || at <= -1;
+  $("save").disabled = $("wipe").disabled = !!recorder;
+}
+
+$("rec").onclick = async () => {
+  if (recorder) { recorder.stop(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    const parts = [], index = at;
+    recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = (e) => parts.push(e.data);
+    recorder.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop());
+      recorder = null;
+      try {
+        const ctx = new AudioContext({ sampleRate: 22050 });
+        const audio = await ctx.decodeAudioData(await new Blob(parts).arrayBuffer());
+        ctx.close();
+        const s = audio.getChannelData(0);
+        const peak = s.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+        const problem = s.length < 22050 ? "Too short." : peak < 0.05 ? "Too quiet. Move closer." : peak > 0.99 ? "Too loud. Move back a little." : "";
+        if (!problem) {
+          clips[index] = { data: wav(s), seconds: audio.duration, text: line() };
+          await store("readwrite", (o) => o.put(clips[index], index));
+        }
+        $("msg").textContent = problem ? problem + " Please record again." : "Saved. Listen, then go to the next sentence.";
+      } catch { $("msg").textContent = "That recording could not be saved. Please try again."; }
+      show();
+    };
+    recorder.start();
+    $("msg").textContent = "Recording. Press Stop when you finish.";
+    show();
+  } catch { $("msg").textContent = "Allow the microphone, then try again."; }
+};
+$("skip").onclick = () => { at++; $("msg").textContent = ""; show(); };
+$("back").onclick = () => { at--; $("msg").textContent = ""; show(); };
+
+// A plain (uncompressed) zip, built here so nothing is downloaded from the internet.
+function zip(files) {
+  const table = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+  const crc = (d) => (d.reduce((c, b) => table[(c ^ b) & 255] ^ (c >>> 8), 0xffffffff) ^ 0xffffffff) >>> 0;
+  const head = (size, fields) => { const v = new DataView(new ArrayBuffer(size)); fields.forEach(([o, val, n]) => n === 4 ? v.setUint32(o, val, true) : v.setUint16(o, val, true)); return new Uint8Array(v.buffer); };
+  const body = [], dir = []; let offset = 0;
+  for (const [name, data] of files) {
+    const n = new TextEncoder().encode(name), c = crc(data), len = data.length;
+    body.push(head(30, [[0, 0x04034b50, 4], [4, 20], [6, 0x800], [14, c, 4], [18, len, 4], [22, len, 4], [26, n.length]]), n, data);
+    dir.push(head(46, [[0, 0x02014b50, 4], [4, 20], [6, 20], [8, 0x800], [16, c, 4], [20, len, 4], [24, len, 4], [28, n.length], [42, offset, 4]]), n);
+    offset += 30 + n.length + len;
+  }
+  const size = dir.reduce((t, p) => t + p.length, 0);
+  return new Blob([...body, ...dir, head(22, [[0, 0x06054b50, 4], [8, files.length], [10, files.length], [12, size, 4], [16, offset, 4]])]);
+}
+
+$("save").onclick = () => {
+  const enc = new TextEncoder(), files = [], rows = [];
+  for (const [k, c] of Object.entries(clips)) {
+    if (k === "-1") continue;
+    const id = "s" + String(Number(k) + 1).padStart(4, "0") + ".wav";
+    files.push(["wavs/" + id, c.data]);
+    rows.push(id + "|" + c.text.replace(/\|/g, " "));
+  }
+  files.push(["metadata.csv", enc.encode(rows.sort().join("\n"))]);
+  files.push(["consent.wav", clips[-1]?.data || new Uint8Array()]);
+  files.push(["consent.txt", enc.encode(`${clips[-1]?.text}\nRecorded: ${me.date}`)]);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(zip(files));
+  a.download = `voice-${me.name}-${me.lang}.zip`.replace(/\s+/g, "-");
+  a.click();
+};
+
+$("wipe").onclick = async () => {
+  if (!confirm("Delete your consent and all recordings from this browser?")) return;
+  await store("readwrite", (o) => o.clear());
+  localStorage.removeItem("voice-me");
+  location.reload();
+};
+
+function start() { $("setup").hidden = true; $("work").hidden = false; at = clips[-1] ? 0 : -1; while (clips[at] && at >= 0 && at < me.lines.length - 1) at++; show(); }
+
+$("next").onclick = () => {
+  const lines = $("list").value.split("\n").map((s) => s.trim()).filter(Boolean);
+  const name = $("name").value.trim(), lang = $("lang").value.trim();
+  if (!name || !lang || !lines.length) { alert("Fill in your name, language and sentences."); return; }
+  const pool = ["river", "maize", "drum", "cloud", "basket", "lamp", "hill", "seed", "boat", "stone"];
+  const words = Array.from({ length: 3 }, () => pool[Math.floor(Math.random() * pool.length)]).join(", ");
+  me = { name, lang, lines, words, date: new Date().toISOString().slice(0, 10) };
+  localStorage.setItem("voice-me", JSON.stringify(me));
+  start();
+};
+
+const open = indexedDB.open("voice-recorder", 1);
+open.onupgradeneeded = () => open.result.createObjectStore("c");
+open.onsuccess = async () => {
+  db = open.result;
+  const keys = await store("readonly", (o) => o.getAllKeys());
+  for (const k of keys) clips[k] = await store("readonly", (o) => o.get(k));
+  me = JSON.parse(localStorage.getItem("voice-me") || "null");
+  if (me) start();
+};
+</script>
+</body>
+</html>

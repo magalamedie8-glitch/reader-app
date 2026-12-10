@@ -116,8 +116,10 @@ class MainActivity : ComponentActivity() {
             override fun onShowFileChooser(view: WebView, cb: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {
                 fileCallback?.onReceiveValue(null)
                 fileCallback = cb
-                val pick = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
-                return try { files.launch(Intent.createChooser(pick, "Choose a photo")); true }
+                val pick = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE)
+                val book = p.acceptTypes.any { it.contains("epub") }
+                pick.setType(if (book) "*/*" else "image/*")      // some phones do not label EPUB files
+                return try { files.launch(Intent.createChooser(pick, if (book) "Choose a book" else "Choose a photo")); true }
                 catch (e: Exception) { fileCallback = null; cb.onReceiveValue(null); false }
             }
 
@@ -157,7 +159,14 @@ class MainActivity : ComponentActivity() {
     /** Text or a link shared to Reader, a shared picture, or "Read with Reader" from a text selection. */
     private fun handleIntent(i: Intent?) {
         i ?: return
-        when (i.action) {
+        // A book tapped in the file manager, or shared to Reader.
+        if (i.type == "application/epub+zip") {
+            val uri = i.data ?: IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java)
+            if (uri != null) {
+                sharedUri = uri; sharedMime = i.type
+                pendingShare = JSONObject().put("kind", "book").toString()
+            }
+        } else when (i.action) {
             Intent.ACTION_SEND -> {
                 val type = i.type ?: ""
                 if (type.startsWith("image/")) {
@@ -227,7 +236,7 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun listVoices(tag: String) = runOnUiThread {
             withSampler { t ->
                 val all = t.voices?.filter { "notInstalled" !in it.features } ?: emptyList()
-                val found = listOf(tag, "sw", "en").map { code ->
+                val found = listOf(tag.substringBefore(":"), "sw", "en").map { code ->
                     val language = java.util.Locale.forLanguageTag(code).language
                     all.filter { it.locale.language == language }.sortedBy { it.name }
                 }.firstOrNull { it.isNotEmpty() } ?: emptyList()

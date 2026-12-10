@@ -133,6 +133,10 @@ export class Speaker {
         const u = new SpeechSynthesisUtterance(said.text);
         u.lang = voice ? voice.lang : tag;
         if (voice) u.voice = voice;
+        const first = this.pauses.findIndex((p) => p >= 1100);
+        const own = (this.pauses[k] || 0) >= 1100 && this.roleVoices?.[k === first ? "title" : "sub"];
+        const other = own && allVoices().find((v) => v.voiceURI === own);
+        if (other) { u.voice = other; u.lang = other.lang; }
         const isTitle = (this.pauses[k] || 0) >= 1100;      // a title: a little slower and higher
         u.rate = isTitle ? this.rate * 0.9 : this.rate;
         u.pitch = isTitle ? 1.08 : 1;
