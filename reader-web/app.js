@@ -181,26 +181,58 @@ $("btn-clear").addEventListener("click", () => {
 function voiceLabel(tag) {
   const uri = prefs.voices[tag];
   const v = uri && allVoices().find((x) => x.voiceURI === uri);
-  return v ? v.name : null;
+  return v ? v.name : native && uri ? "Your chosen voice" : null;
 }
-function openVoiceDialog(tag, onChosen) {
-  const sel = prefs.voices[tag] || "";
-  const opts = [
-    { id: "", label: "Phone voice (automatic)" },
-    ...candidates(tag).list.map((v) => ({ id: v.voiceURI, label: `${v.name} (${v.lang})` })),
-  ];
-  $("dialog-opts").replaceChildren(...opts.map((o) => {
+// The voices on offer: from the phone inside the app, from the browser otherwise.
+function listVoices(tag) {
+  if (!native?.listVoices) {
+    const list = candidates(tag).list.map((v) => ({ id: v.voiceURI, lang: v.lang, online: !v.localService }));
+    return Promise.resolve({ selected: prefs.voices[tag] || "", list });
+  }
+  return new Promise((resolve) => {
+    window.onVoices = (json) => resolve(JSON.parse(json));
+    native.listVoices(tag);
+  });
+}
+function hearVoice(id, lang) {
+  const sample = SAMPLES[lang.slice(0, 2)] || SAMPLES.en;
+  if (native?.hearVoice) { native.hearVoice(id, sample); return; }
+  speaker.stop(); setPlaying(false);
+  const u = new SpeechSynthesisUtterance(sample);
+  u.voice = allVoices().find((v) => v.voiceURI === id) || null;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(u);
+}
+async function openVoiceDialog(tag, onChosen) {
+  const { selected, list } = await listVoices(tag);
+  const cards = [{ id: "", name: "Automatic", lang: "" }, ...list.map((v, i) => ({
+    ...v, name: `Voice ${i + 1} (${v.lang})${v.online ? ", needs internet" : ""}` }))];
+  $("dialog-title").textContent = `Voice for ${langName(tag)}`;
+  $("dialog-opts").replaceChildren(...cards.map((o) => {
+    const line = document.createElement("div");
+    line.className = "prow";
     const b = document.createElement("button");
     b.className = "opt";
+    b.style.flex = "1";
+    b.style.width = "auto";
     b.setAttribute("role", "radio");
-    b.setAttribute("aria-checked", String(o.id === sel));
+    b.setAttribute("aria-checked", String(o.id === selected));
     b.innerHTML = '<span class="radio"></span><span></span>';
-    b.lastChild.textContent = o.label;
+    b.lastChild.textContent = o.name;
     b.addEventListener("click", () => {
       if (o.id) prefs.voices[tag] = o.id; else delete prefs.voices[tag];
+      native?.useVoice?.(tag, o.id);
       savePrefs(); closeDialog(); onChosen?.();
     });
-    return b;
+    line.append(b);
+    if (o.id) {
+      const hear = document.createElement("button");
+      hear.className = "pill";
+      hear.textContent = "Hear";
+      hear.addEventListener("click", () => hearVoice(o.id, o.lang));
+      line.append(hear);
+    }
+    return line;
   }));
   $("dialog").hidden = false;
   $("dialog-opts").querySelector("button")?.focus();
@@ -327,7 +359,7 @@ $("btn-size").addEventListener("click", () => {
   $("reader-text").style.fontSize = readSize + "px";
 });
 $("c-voice").addEventListener("click", () => {
-  if (native?.playerPlay) { openVoiceSettings(); return; }     // in the app, voices are chosen in the phone's own settings
+  if (native?.playerPlay && !native.listVoices) { openVoiceSettings(); return; }   // older app
   openVoiceDialog(readerLang, () => {
     applyVoicePrefs(readerLang, readRate);
     const { voice, tag } = speaker.pickVoice();
@@ -658,6 +690,8 @@ function renderSettings() {
         row({ icon: "type", title: "Allow Reader to read pages",
           sub: textOn ? "On: reads the text of any page directly" : "Off: press here to turn it on",
           onClick: () => (textOn ? native.openAccessibility?.() : show("setup")), trailing: chev() }),
+        ...(native.setMainOnly ? [row({ icon: "type", title: "Main text only", sub: "Off: Read all reads everything",
+          trailing: toggle(native.mainOnly(), (v) => native.setMainOnly(v), "Main text only") })] : []),
       ));
   }
   body.append(
@@ -666,7 +700,7 @@ function renderSettings() {
     label("Reader voice"),
     panel(
       row({ icon: "audio-lines", title: `Voice for ${langName(prefs.lang)}`, sub: voiceLabel(prefs.lang) || "Phone voice",
-        onClick: () => (native?.playerPlay ? openVoiceSettings() : openVoiceDialog(prefs.lang, renderSettings)), trailing: chev() }),
+        onClick: () => (native?.playerPlay && !native.listVoices ? openVoiceSettings() : openVoiceDialog(prefs.lang, renderSettings)), trailing: chev() }),
       row({ icon: "play", title: "Hear a sample", sub: `Short sentence in ${langName(prefs.lang)}`, onClick: sample }),
     ),
     label("About"),

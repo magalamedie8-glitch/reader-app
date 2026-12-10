@@ -133,7 +133,9 @@ export class Speaker {
         const u = new SpeechSynthesisUtterance(said.text);
         u.lang = voice ? voice.lang : tag;
         if (voice) u.voice = voice;
-        u.rate = this.rate;
+        const isTitle = (this.pauses[k] || 0) >= 1100;      // a title: a little slower and higher
+        u.rate = isTitle ? this.rate * 0.9 : this.rate;
+        u.pitch = isTitle ? 1.08 : 1;
         u.onstart = () => {
           if (this.gen !== myGen) return;
           this.current = k;

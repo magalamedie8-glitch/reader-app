@@ -194,12 +194,48 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        sampler?.shutdown()
+        sampler = null
         PlayerService.observers.remove(playerObserver)
         super.onDestroy()
     }
 
     // ---- what the web page can call: window.ReaderNative.* ----
+    // Used only to list voices and play samples on the voice cards.
+    private var sampler: android.speech.tts.TextToSpeech? = null
+
+    private fun withSampler(block: (android.speech.tts.TextToSpeech) -> Unit) {
+        sampler?.let { block(it); return }
+        var made: android.speech.tts.TextToSpeech? = null
+        made = android.speech.tts.TextToSpeech(this) { status ->
+            runOnUiThread { made?.let { if (status == android.speech.tts.TextToSpeech.SUCCESS) { sampler = it; block(it) } else it.shutdown() } }
+        }
+    }
+
     inner class Bridge {
+        @JavascriptInterface fun mainOnly(): Boolean = Prefs(this@MainActivity).mainOnly
+        @JavascriptInterface fun setMainOnly(on: Boolean) { Prefs(this@MainActivity).mainOnly = on }
+        /** Installed voices for the language (else Swahili, else English), sent to window.onVoices. */
+        @JavascriptInterface fun listVoices(tag: String) = runOnUiThread {
+            withSampler { t ->
+                val all = t.voices?.filter { "notInstalled" !in it.features } ?: emptyList()
+                val found = listOf(tag, "sw", "en").map { code ->
+                    val language = java.util.Locale.forLanguageTag(code).language
+                    all.filter { it.locale.language == language }.sortedBy { it.name }
+                }.firstOrNull { it.isNotEmpty() } ?: emptyList()
+                val list = JSONArray()
+                for (v in found) list.put(JSONObject().put("id", v.name).put("lang", v.locale.toLanguageTag()).put("online", v.isNetworkConnectionRequired))
+                val out = JSONObject().put("selected", Prefs(this@MainActivity).voiceFor(tag) ?: "").put("list", list)
+                web.evaluateJavascript("window.onVoices&&window.onVoices(${JSONObject.quote(out.toString())})", null)
+            }
+        }
+        @JavascriptInterface fun hearVoice(name: String, sample: String) = runOnUiThread {
+            withSampler { t ->
+                t.voices?.firstOrNull { it.name == name }?.let { t.voice = it }
+                t.speak(sample, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "sample")
+            }
+        }
+        @JavascriptInterface fun useVoice(tag: String, name: String) { Prefs(this@MainActivity).setVoice(tag, name.ifEmpty { null }) }
         @JavascriptInterface fun isBubbleOn(): Boolean = bubbleIsOn()
 
         /** Is Reader allowed to read the real text of pages (Accessibility settings)? */

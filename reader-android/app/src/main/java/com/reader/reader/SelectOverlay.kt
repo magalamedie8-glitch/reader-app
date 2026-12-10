@@ -51,7 +51,11 @@ class SelectOverlay(
             Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = (56 * dp).toInt() })
 
         val bar = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        val all = pill("Read all", false) { onRead(Select.textOf(words, words.indices.toSet())) }
+        val all = pill("Read all", false) {
+            val chosen = if (loose && Prefs(context).mainOnly) Spoken.mainText(words.map { it.text }, words.map { it.heading })
+                else words.indices.toSet()
+            onRead(Select.textOf(words, chosen))
+        }
         listOf(pill("Cancel", false) { onCancel() }, all, addBtn, readBtn).forEach {
             bar.addView(it, LinearLayout.LayoutParams(0, (48 * dp).toInt(), 1f).apply {
                 marginStart = (4 * dp).toInt(); marginEnd = (4 * dp).toInt()

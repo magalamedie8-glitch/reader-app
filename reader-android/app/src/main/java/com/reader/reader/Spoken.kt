@@ -25,4 +25,17 @@ object Spoken {
         "|\\d+ ?(s|m|h|d|min|mins|minutes?|hours?|days?) ago|[\\d.,]+[KM]? (likes?|comments?|views?|shares?))[.…]*", RegexOption.IGNORE_CASE)
 
     fun isClutter(s: String) = clutter.matches(s.trim())
+
+    /**
+     * Which blocks of a screen are the main text. With two or more long paragraphs, keep from their title to the
+     * last of them, without tiny lines. Otherwise (a chat, a notice) only obvious clutter is dropped.
+     */
+    fun mainText(texts: List<String>, headings: List<Boolean>): Set<Int> {
+        val kept = texts.indices.filter { !isClutter(texts[it]) }
+        val long = kept.filter { texts[it].length >= 100 }
+        if (long.size < 2) return kept.toSet()
+        val before = kept.filter { it < long.first() && headings[it] && texts[it].length >= 15 }.takeLast(2)
+        val from = before.firstOrNull() ?: long.first()
+        return kept.filter { it in from..long.last() && (headings[it] || texts[it].length >= 25) }.toSet()
+    }
 }

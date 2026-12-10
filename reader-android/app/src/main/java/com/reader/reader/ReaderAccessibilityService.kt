@@ -127,7 +127,8 @@ class ReaderAccessibilityService : AccessibilityService() {
         if (pick) showSelect(shot, words, loose)
         else {
             ctl?.unhide()
-            val main = words.indices.filter { !loose || !Spoken.isClutter(words[it].text) }.toSet()   // OCR gives single words, so only real text is filtered
+            val main = if (loose && Prefs(this).mainOnly) Spoken.mainText(words.map { it.text }, words.map { it.heading })
+                else words.indices.toSet()
             PlayerService.read(this, Select.textOf(words, main), "Reader")
         }
     }

@@ -225,6 +225,10 @@ class PlayerService : Service() {
         val s = items.getOrNull(k) ?: return
         val said = if (token.isEmpty()) Spoken.clean(s, lang).ifBlank { " " } else s     // the page cleans its own
         val text = if (flat) said.replace('ŋ', 'n').replace('Ŋ', 'N') else said
+        // A title (followed by the long pause) is read a little slower and higher.
+        val isTitle = (pauses.getOrNull(k) ?: 0) >= Sentences.HEADING_PAUSE
+        tts?.setSpeechRate(if (isTitle) rate * 0.9f else rate)
+        tts?.setPitch(Prefs(this).pitch * if (isTitle) 1.08f else 1f)
         tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "$g:$k")
         val pause = pauses.getOrNull(k) ?: 0
         if (pause > 0) tts?.playSilentUtterance(pause.toLong(), TextToSpeech.QUEUE_ADD, "$g:$k:pause")   // a real gap: title, paragraph
@@ -232,7 +236,7 @@ class PlayerService : Service() {
 
     /** The voice picked in the Reader button, if it speaks the language being used. */
     private fun applyChosenVoice(usedLang: String) {
-        val name = Prefs(this).voiceName ?: return
+        val name = Prefs(this).voiceFor(lang) ?: return
         val v = tts?.voices?.firstOrNull { it.name == name } ?: return
         if (v.locale.language == Locale.forLanguageTag(usedLang).language) tts?.voice = v
     }
