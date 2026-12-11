@@ -167,6 +167,10 @@ $("next").onclick = () => {
   start();
 };
 
+// Keep this page on the phone, and ask the phone not to clear the recordings when space is low.
+navigator.serviceWorker?.register("sw.js").catch(() => {});
+navigator.storage?.persist?.();
+
 const open = indexedDB.open("voice-recorder", 1);
 open.onupgradeneeded = () => open.result.createObjectStore("c");
 open.onsuccess = async () => {
